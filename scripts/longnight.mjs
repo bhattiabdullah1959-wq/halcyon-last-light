@@ -138,7 +138,8 @@ await waitTitle();
 // Half-res hack for SwiftShader speed (same as the campaign playtest)
 await ev(() => {
   const g = window.__halcyon;
-  g.setQuality('balanced');
+  g.adaptive = false;
+  g.setQuality('low'); // flow test only: the light tier keeps software rendering fast
   g.pr = 0.5;
   g.renderer.setPixelRatio(0.5);
   g.renderer.setSize(innerWidth, innerHeight);

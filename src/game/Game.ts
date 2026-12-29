@@ -41,10 +41,19 @@ import {
   type Reward,
   type AchievementDef,
 } from './longnight';
+import {
+  QUALITY_PROFILES,
+  detectQuality,
+  isQuality,
+  loadQuality,
+  saveQuality,
+  type Quality as QualityLevel,
+  type QualityProfile,
+} from './quality';
 
+export type Quality = QualityLevel;
 export type Mode = 'title' | 'intro' | 'playing' | 'paused' | 'log' | 'dead' | 'choice' | 'ending' | 'relay' | 'boon' | 'runEnd';
 type Stage = 'relay' | 'cryoWave' | 'cryoClear' | 'toOrchard' | 'orchardWave' | 'orchardClear' | 'toCore' | 'bossFight' | 'bossDead' | 'choice' | 'ending' | 'lnCryo' | 'lnOrchard' | 'lnAdvance' | 'lnBoss';
-type Quality = 'cinematic' | 'balanced';
 type CheckpointStage = 'cryoWave' | 'orchardWave' | 'bossFight';
 
 interface WeaponSlotState {
@@ -233,22 +242,50 @@ const GradeShader = {
     uTime: { value: 0 },
     uDamage: { value: 0 },
     uLow: { value: 0 },
+    uInk: { value: 0 },
+    uChroma: { value: 1 },
+    uGrain: { value: 0.03 },
+    uScan: { value: 0.01 },
+    uTexel: { value: new THREE.Vector2(1 / 1280, 1 / 720) },
   },
   vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
   fragmentShader: `
     uniform sampler2D tDiffuse; uniform float uTime; uniform float uDamage; uniform float uLow;
+    uniform float uInk; uniform float uChroma; uniform float uGrain; uniform float uScan; uniform vec2 uTexel;
     varying vec2 vUv;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    float lum(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
     void main(){
       vec2 uv = vUv; vec2 c = uv - 0.5; float d = length(c);
-      float ca = (0.0008 + uDamage * 0.007 + uLow * 0.0022) * (0.35 + d * 2.0);
+      float ca = (0.0004 + uDamage * 0.007 + uLow * 0.0022) * uChroma * (0.35 + d * 2.0);
       vec3 col;
       col.r = texture2D(tDiffuse, uv + c * ca).r;
       col.g = texture2D(tDiffuse, uv).g;
       col.b = texture2D(tDiffuse, uv - c * ca).b;
+      // Comic ink lines: 8 neighbour taps, dark where luminance jumps (off in LOW).
+      if (uInk > 0.001) {
+        vec2 t = uTexel * 1.25;
+        float lC = lum(texture2D(tDiffuse, uv).rgb);
+        float lL = lum(texture2D(tDiffuse, uv - vec2(t.x, 0.0)).rgb);
+        float lR = lum(texture2D(tDiffuse, uv + vec2(t.x, 0.0)).rgb);
+        float lU = lum(texture2D(tDiffuse, uv + vec2(0.0, t.y)).rgb);
+        float lD = lum(texture2D(tDiffuse, uv - vec2(0.0, t.y)).rgb);
+        float lUL = lum(texture2D(tDiffuse, uv + vec2(-t.x, t.y)).rgb);
+        float lUR = lum(texture2D(tDiffuse, uv + vec2(t.x, t.y)).rgb);
+        float lDL = lum(texture2D(tDiffuse, uv + vec2(-t.x, -t.y)).rgb);
+        float lDR = lum(texture2D(tDiffuse, uv + vec2(t.x, -t.y)).rgb);
+        float edge = abs(lL - lR) + abs(lU - lD) + 0.5 * (abs(lUL - lDR) + abs(lUR - lDL));
+        float line = smoothstep(0.14, 0.46, edge);
+        // Keep open black, mid-tones inked, and bright neon or fire clean.
+        line *= smoothstep(0.02, 0.12, lC) * (1.0 - 0.85 * smoothstep(0.4, 0.85, lC));
+        col = mix(col, vec3(0.008, 0.007, 0.012), clamp(line * uInk * 0.85, 0.0, 0.86));
+      }
       // Filmic contrast and warm highlights / cold shadows
       col = (col - 0.5) * 1.055 + 0.5;
       col *= vec3(1.025, 0.995, 0.955);
+      // Split tone: teal in the shadows, amber in the highlights
+      float sl = clamp(lum(col), 0.0, 1.0);
+      col += mix(vec3(-0.012, 0.010, 0.024), vec3(0.022, 0.006, -0.012), sl);
       col += vec3(-0.010, 0.004, 0.014) * (1.0 - smoothstep(0.0, 0.55, d));
       // Lens vignette
       float vig = 1.0 - smoothstep(0.32, 0.9, d);
@@ -258,9 +295,9 @@ const GradeShader = {
       col = mix(col, vec3(0.32, 0.01, 0.01), uLow * smoothstep(0.22, 0.82, d) * 0.42);
       // Film grain
       float g = hash(floor(uv * vec2(1280.0, 720.0)) + floor(uTime * 24.0) * 3.17);
-      col += (g - 0.5) * 0.032;
-      // Very faint scanline texture
-      col *= 0.99 + 0.01 * sin(uv.y * 900.0);
+      col += (g - 0.5) * uGrain;
+      // Scanline texture (off in LOW)
+      col *= 1.0 - uScan + uScan * sin(uv.y * 900.0);
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
   `,
@@ -286,6 +323,16 @@ export class Game {
   private time = 0;
   private pr = 1;
   private quality: Quality = 'cinematic';
+  private profile: QualityProfile = QUALITY_PROFILES.balanced;
+  private composerMsaa = -1;
+  private adaptive = true;
+  private dynScale = 1;
+  private dynAcc = 0;
+  private dynFrames = 0;
+  private dynTimer = 0;
+  private slowStreak = 0;
+  private fastStreak = 0;
+  private autoDegraded = false;
   private slotChips: { id: WeaponId; el: HTMLElement; state: HTMLElement; key: HTMLElement }[] = [];
   private qualityBtns: HTMLButtonElement[] = [];
 
@@ -399,7 +446,7 @@ export class Game {
     this.ui = this.cacheDom();
     this.cacheQualityButtons();
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false });
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
@@ -436,18 +483,12 @@ export class Game {
     this.effects = new Effects(this.scene);
     this.effects.camera = this.camera;
 
-    this.composer = new EffectComposer(this.renderer);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 0.6, 0.5, 1.0);
-    this.composer.addPass(this.bloom);
-    this.composer.addPass(new OutputPass());
-    this.grade = new ShaderPass(GradeShader);
-    this.composer.addPass(this.grade);
-
     this.buildSlotChips();
     this.bindUI();
     this.bindInput();
-    this.setQuality('cinematic');
+    // Saved choice wins; otherwise detect the hardware (software rendering starts on LOW).
+    const saved = loadQuality();
+    this.setQuality(saved ?? detectQuality(this.renderer), false);
     this.onResize();
     window.addEventListener('resize', () => this.onResize());
 
@@ -640,8 +681,8 @@ export class Game {
     });
     for (const btn of this.qualityBtns) {
       btn.addEventListener('click', () => {
-        const q = btn.dataset.quality as Quality;
-        if (q === 'cinematic' || q === 'balanced') {
+        const q = btn.dataset.quality;
+        if (isQuality(q)) {
           this.audio.ui();
           this.setQuality(q);
           btn.blur();
@@ -812,35 +853,193 @@ export class Game {
     if (this.isLocked()) document.exitPointerLock();
   }
 
-  private setQuality(q: Quality): void {
-    this.quality = q;
-    const maxDpr = q === 'cinematic' ? 1.5 : 1.0;
-    this.pr = Math.min(window.devicePixelRatio || 1, maxDpr);
-    this.renderer.setPixelRatio(this.pr);
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.composer.setPixelRatio(this.pr);
-    this.composer.setSize(window.innerWidth, window.innerHeight);
-    this.bloom.strength = q === 'cinematic' ? 0.6 : 0.46;
-    const shadowSize = q === 'cinematic' ? 2048 : 1024;
-    if (this.suitLight.shadow.mapSize.x !== shadowSize) {
-      this.suitLight.shadow.mapSize.set(shadowSize, shadowSize);
-      this.suitLight.shadow.map?.dispose();
-      this.suitLight.shadow.map = null;
-      this.suitLight.shadow.needsUpdate = true;
+  /** Build the HDR post chain: RenderPass → Bloom → OutputPass (tone map + sRGB) → Grade/Ink. */
+  private buildComposer(msaa: number): void {
+    const w = Math.max(2, window.innerWidth);
+    const h = Math.max(2, window.innerHeight);
+    const rt = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: msaa, depthBuffer: true, stencilBuffer: false });
+    rt.texture.name = 'halcyon.hdr';
+    if (this.composer) this.composer.dispose();
+    const composer = new EffectComposer(this.renderer, rt);
+    composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(w, h), this.profile.bloomStrength, this.profile.bloomRadius, this.profile.bloomThreshold);
+    composer.addPass(this.bloom);
+    composer.addPass(new OutputPass());
+    this.grade = new ShaderPass(GradeShader);
+    composer.addPass(this.grade);
+    this.composer = composer;
+    this.composerMsaa = msaa;
+    this.applyPostUniforms();
+  }
+
+  private applyPostUniforms(): void {
+    const p = this.profile;
+    const k = this.autoDegraded ? 0.4 : 1;
+    this.bloom.strength = p.bloomStrength * k;
+    this.bloom.radius = p.bloomRadius;
+    this.bloom.threshold = p.bloomThreshold;
+    const u = this.grade.uniforms;
+    u.uInk.value = this.autoDegraded ? 0 : p.ink;
+    u.uChroma.value = p.chroma;
+    u.uGrain.value = p.grain;
+    u.uScan.value = p.scanline;
+    u.uTexel.value.set(1 / Math.max(1, window.innerWidth * this.pr), 1 / Math.max(1, window.innerHeight * this.pr));
+  }
+
+  private refreshMaterials(): void {
+    this.scene.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) if (m) m.needsUpdate = true;
+    });
+  }
+
+  private syncWorldQuality(): void {
+    const p = this.profile;
+    const d = this.autoDegraded;
+    this.world.applyQuality({
+      shadow: p.shadow !== 'off',
+      shadowSize: p.shadowSize,
+      shadowRadius: p.shadowRadius,
+      lights: p.worldLights,
+      beams: p.beams && !d,
+      dust: p.dust && !d,
+      decor: p.decor && !d,
+    });
+  }
+
+  private setShadowSize(light: THREE.SpotLight, size: number): void {
+    if (light.shadow.mapSize.x !== size) {
+      light.shadow.mapSize.set(size, size);
+      light.shadow.map?.dispose();
+      light.shadow.map = null;
+      light.shadow.needsUpdate = true;
     }
-    for (const b of this.qualityBtns) b.classList.toggle('active', b.dataset.quality === q);
+  }
+
+  /** Apply a quality tier: shadows, post FX, world detail, render scale and persistence. */
+  private setQuality(q: Quality, save = true): void {
+    const p = QUALITY_PROFILES[q] ?? QUALITY_PROFILES.balanced;
+    this.quality = p.id;
+    this.profile = p;
+    this.autoDegraded = false;
+    this.dynScale = 1;
+    this.slowStreak = 0;
+    this.fastStreak = 0;
+    this.dynAcc = 0;
+    this.dynFrames = 0;
+    this.dynTimer = 0;
+
+    // Shadows. three r188 removed PCFSoftShadowMap: PCFShadowMap with a filter
+    // radius (shadow.radius) gives the soft penumbra now.
+    const shadowsOn = p.shadow !== 'off';
+    let recompile = false;
+    if (this.renderer.shadowMap.enabled !== shadowsOn) {
+      this.renderer.shadowMap.enabled = shadowsOn;
+      recompile = true;
+    }
+    if (this.renderer.shadowMap.type !== THREE.PCFShadowMap) {
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      recompile = true;
+    }
+    this.suitLight.castShadow = shadowsOn;
+    this.suitLight.shadow.radius = p.shadowRadius;
+    this.setShadowSize(this.suitLight, shadowsOn ? p.suitShadowSize : 512);
+    this.syncWorldQuality();
+
+    // Scene response
+    this.scene.environmentIntensity = p.envIntensity;
+    this.renderer.toneMappingExposure = p.exposure;
+
+    // Post chain (rebuilt only when the MSAA count changes)
+    if (this.composerMsaa !== p.msaa || !this.composer) this.buildComposer(p.msaa);
+
+    if (recompile) this.refreshMaterials();
+    this.applyPostUniforms();
+    this.applyRenderScale();
+    for (const b of this.qualityBtns) b.classList.toggle('active', b.dataset.quality === p.id);
+    if (save) saveQuality(p.id);
+  }
+
+  /** Set canvas and composer resolution from tier, base scale and dynamic scale. */
+  private applyRenderScale(): void {
+    const p = this.profile;
+    const dpr = Math.min(window.devicePixelRatio || 1, p.dprMax);
+    const pr = Math.max(0.35, Math.min(2.5, dpr * p.baseScale * this.dynScale));
+    this.pr = pr;
+    this.renderer.setPixelRatio(pr);
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    if (this.composer) {
+      this.composer.setPixelRatio(pr);
+      this.composer.setSize(window.innerWidth, window.innerHeight);
+    }
+    if (this.grade) {
+      this.grade.uniforms.uTexel.value.set(1 / Math.max(1, window.innerWidth * pr), 1 / Math.max(1, window.innerHeight * pr));
+    }
   }
 
   private onResize(): void {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
-    this.pr = Math.min(window.devicePixelRatio || 1, this.quality === 'cinematic' ? 1.5 : 1.0);
-    this.renderer.setPixelRatio(this.pr);
-    this.renderer.setSize(w, h);
-    this.composer.setPixelRatio(this.pr);
-    this.composer.setSize(w, h);
-    this.camera.aspect = w / h;
+    this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
+    this.applyRenderScale();
+  }
+
+  /**
+   * Dynamic resolution. Slow frames lower the internal render scale, then drop
+   * ink, bloom and decor. Fast frames win them back. Set `g.adaptive = false` to stop it.
+   */
+  private updateAdaptive(rawDt: number): void {
+    if (!this.adaptive) return;
+    if (rawDt > 0.45) {
+      this.dynAcc = 0;
+      this.dynFrames = 0;
+      return;
+    }
+    this.dynAcc += rawDt * 1000;
+    this.dynFrames += 1;
+    this.dynTimer += rawDt;
+    if (this.dynTimer < 1.0 || this.dynFrames < 8) return;
+    const avg = this.dynAcc / this.dynFrames;
+    this.dynAcc = 0;
+    this.dynFrames = 0;
+    this.dynTimer = 0;
+    const p = this.profile;
+    let scaleChanged = false;
+    if (avg > 30) {
+      this.fastStreak = 0;
+      if (this.dynScale > p.adaptiveMin + 0.001) {
+        this.dynScale = Math.max(p.adaptiveMin, this.dynScale - 0.1);
+        scaleChanged = true;
+        this.slowStreak = 0;
+      } else {
+        this.slowStreak += 1;
+        if (this.slowStreak >= 2 && !this.autoDegraded) {
+          this.autoDegraded = true;
+          this.slowStreak = 0;
+          this.syncWorldQuality();
+          this.applyPostUniforms();
+        }
+      }
+    } else if (avg < 15) {
+      this.slowStreak = 0;
+      if (this.autoDegraded) {
+        this.fastStreak += 1;
+        if (this.fastStreak >= 3) {
+          this.autoDegraded = false;
+          this.fastStreak = 0;
+          this.syncWorldQuality();
+          this.applyPostUniforms();
+        }
+      }
+      if (this.dynScale < 0.999) {
+        this.dynScale = Math.min(1, this.dynScale + 0.05);
+        scaleChanged = true;
+      }
+    } else {
+      this.slowStreak = 0;
+    }
+    if (scaleChanged) this.applyRenderScale();
   }
 
   private toggleMute(): void {
@@ -953,7 +1152,8 @@ export class Game {
   private animate = (): void => {
     this.raf = window.requestAnimationFrame(this.animate);
     const now = performance.now();
-    const dt = Math.min((now - this.lastT) / 1000, 0.05);
+    const rawDt = (now - this.lastT) / 1000;
+    const dt = Math.min(rawDt, 0.05);
     this.lastT = now;
     this.time += dt;
 
@@ -977,6 +1177,7 @@ export class Game {
 
     this.grade.uniforms.uTime.value = this.time;
     this.composer.render();
+    this.updateAdaptive(rawDt);
   };
 
   private updateTitleCamera(): void {

@@ -161,7 +161,7 @@ async function pollUntil(fn, timeoutMs, tickMs = 400) {
 try {
   const t0 = Date.now();
   await page.goto(URL, { waitUntil: 'load', timeout: 45000 });
-  await page.waitForFunction(() => !!window.__halcyon, null, { timeout: 30000 });
+  await page.waitForFunction(() => !!window.__halcyon, null, { timeout: 90000 });
   await page.evaluate(() => document.fonts.ready);
   await frames(4);
   await sleep(1200);
@@ -189,7 +189,8 @@ try {
   // Speed up software rendering for the flow test (real GPUs run the full cinematic path).
   await page.evaluate(() => {
     const g = window.__halcyon;
-    g.setQuality('balanced');
+    g.adaptive = false;
+    g.setQuality('low'); // flow test only: the light tier keeps software rendering fast
     g.pr = 0.5;
     g.renderer.setPixelRatio(0.5);
     g.renderer.setSize(window.innerWidth, window.innerHeight);

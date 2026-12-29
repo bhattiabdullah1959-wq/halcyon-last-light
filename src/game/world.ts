@@ -353,6 +353,101 @@ function makeSkyTexture(): THREE.CanvasTexture {
   return t;
 }
 
+/** Glowing neon sign texture: thick glow, hot white core, optional sub-line. Transparent background. */
+function makeNeonTexture(text: string, sub: string, color: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 384;
+  const g = c.getContext('2d')!;
+  g.clearRect(0, 0, 1024, 384);
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  // Tube frame with cut corners
+  const frame = (): void => {
+    g.beginPath();
+    g.moveTo(54, 26);
+    g.lineTo(970, 26);
+    g.lineTo(998, 54);
+    g.lineTo(998, 330);
+    g.lineTo(970, 358);
+    g.lineTo(54, 358);
+    g.lineTo(26, 330);
+    g.lineTo(26, 54);
+    g.closePath();
+  };
+  g.save();
+  frame();
+  g.strokeStyle = color;
+  g.shadowColor = color;
+  g.shadowBlur = 28;
+  g.lineWidth = 10;
+  g.globalAlpha = 0.85;
+  g.stroke();
+  g.restore();
+  g.save();
+  frame();
+  g.strokeStyle = 'rgba(255,255,255,0.8)';
+  g.lineWidth = 3;
+  g.stroke();
+  g.restore();
+  // Main text, fitted to the frame
+  let size = sub ? 150 : 190;
+  const family = '"Barlow Condensed", "Arial Narrow", Impact, sans-serif';
+  g.font = `800 ${size}px ${family}`;
+  const tw = g.measureText(text).width;
+  if (tw > 860) {
+    size = Math.floor(size * (860 / tw));
+    g.font = `800 ${size}px ${family}`;
+  }
+  const ty = sub ? 162 : 190;
+  for (let i = 0; i < 3; i++) {
+    g.save();
+    g.font = `800 ${size}px ${family}`;
+    g.fillStyle = color;
+    g.shadowColor = color;
+    g.shadowBlur = 40;
+    g.globalAlpha = 0.32;
+    g.fillText(text, 512, ty);
+    g.restore();
+  }
+  g.save();
+  g.font = `800 ${size}px ${family}`;
+  g.fillStyle = color;
+  g.shadowColor = color;
+  g.shadowBlur = 8;
+  g.fillText(text, 512, ty);
+  g.restore();
+  g.save();
+  g.font = `800 ${size}px ${family}`;
+  g.fillStyle = 'rgba(255,255,255,0.86)';
+  g.fillText(text, 512, ty);
+  g.restore();
+  if (sub) {
+    g.save();
+    g.font = '600 42px "IBM Plex Mono", monospace';
+    g.textAlign = 'center';
+    g.fillStyle = 'rgba(255,255,255,0.84)';
+    g.shadowColor = color;
+    g.shadowBlur = 14;
+    g.fillText(sub, 512, 304);
+    g.restore();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 8;
+  return t;
+}
+
+export interface WorldQuality {
+  shadow: boolean;
+  shadowSize: number;
+  shadowRadius: number;
+  lights: 'all' | 'some';
+  beams: boolean;
+  dust: boolean;
+  decor: boolean;
+}
+
 /**
  * The whole ark: Cryo Deck 09, the Orchard, the Choir Core and the two corridors that join them.
  * Everything is generated in code. No model or texture files are loaded.
@@ -383,6 +478,13 @@ export class World {
   private fogTargetDensity = 0.017;
   private zoneIndex = 0;
   private time = 0;
+  private beamsGroup = new THREE.Group();
+  private detailGroup = new THREE.Group();
+  private pointLights: { light: THREE.PointLight; key: boolean }[] = [];
+  private neonMats: { mat: THREE.MeshBasicMaterial; hex: number | null; base: number; phase: number }[] = [];
+  private heroSpot: THREE.SpotLight | null = null;
+  private heroZone = -1;
+  private quality: WorldQuality | null = null;
 
   constructor(scene: THREE.Scene, anisotropy: number) {
     this.scene = scene;
@@ -390,11 +492,15 @@ export class World {
     this.group.name = 'world';
     scene.add(this.group);
     this.mats = this.makeMats();
+    this.beamsGroup.name = 'fx-beams';
+    this.detailGroup.name = 'fx-detail';
+    this.group.add(this.beamsGroup, this.detailGroup);
     this.buildLights();
     this.buildCryo();
     this.buildOrchard();
     this.buildCore();
     this.buildCorridors();
+    this.buildDecor();
     this.buildDust();
     scene.fog = new THREE.FogExp2(this.fogTargetColor.getHex(), this.fogTargetDensity);
   }
@@ -525,6 +631,14 @@ export class World {
 
   update(dt: number, time: number): void {
     this.time = time;
+    if (this.zoneIndex !== this.heroZone) this.applyHeroZone(this.zoneIndex);
+    // Neon sign tubes breathe, and one in five flickers hard.
+    for (const n of this.neonMats) {
+      let f = 0.9 + 0.1 * Math.sin(time * 9.0 + n.phase) * Math.sin(time * 2.3 + n.phase * 1.7);
+      if (n.phase > 9 && Math.sin(time * 0.9 + n.phase * 4.0) > 0.97) f *= 0.45 + 0.4 * Math.abs(Math.sin(time * 47));
+      if (n.hex !== null) n.mat.color.copy(hdr(n.hex, n.base * f));
+      else n.mat.color.setRGB(n.base * f, n.base * f, n.base * f);
+    }
     // Fog blending
     if (this.scene.fog instanceof THREE.FogExp2) {
       const k = 1 - Math.exp(-dt * 1.6);
@@ -652,15 +766,67 @@ export class World {
     mesh.rotation.x = tiltX;
     mesh.rotation.z = tiltZ;
     mesh.renderOrder = 3;
-    this.group.add(mesh);
+    this.beamsGroup.add(mesh);
     return mesh;
   }
 
-  private pointLight(hex: number, intensity: number, distance: number, x: number, y: number, z: number): THREE.PointLight {
+  private pointLight(hex: number, intensity: number, distance: number, x: number, y: number, z: number, key = false): THREE.PointLight {
     const l = new THREE.PointLight(hex, intensity, distance, 2);
     l.position.set(x, y, z);
     this.group.add(l);
+    this.pointLights.push({ light: l, key });
     return l;
+  }
+
+  /** Apply a quality tier: lights, shadow map, beams, dust and decor visibility. */
+  applyQuality(q: WorldQuality): void {
+    this.quality = q;
+    this.beamsGroup.visible = q.beams;
+    this.detailGroup.visible = q.decor;
+    for (const d of this.dust) d.points.visible = q.dust;
+    for (const p of this.pointLights) p.light.visible = q.lights === 'all' || p.key;
+    const hero = this.heroSpot;
+    if (hero) {
+      hero.castShadow = q.shadow;
+      hero.shadow.radius = q.shadowRadius;
+      const size = Math.max(256, q.shadowSize);
+      if (hero.shadow.mapSize.x !== size) {
+        hero.shadow.mapSize.set(size, size);
+        hero.shadow.map?.dispose();
+        hero.shadow.map = null;
+      }
+      hero.shadow.needsUpdate = true;
+    }
+  }
+
+  /** Move the single hero shadow spotlight to the zone the player is in. */
+  private applyHeroZone(zone: number): void {
+    this.heroZone = zone;
+    const s = this.heroSpot;
+    if (!s) return;
+    if (zone === 0) {
+      s.position.set(0, 9.0, -0.4);
+      s.target.position.set(0, 0, -0.4);
+      s.color.setHex(0xbfe0ff);
+      s.intensity = 84;
+      s.angle = 1.02;
+      s.distance = 34;
+    } else if (zone === 1) {
+      s.position.set(0, 9.55, -29.2);
+      s.target.position.set(0, 0, -29.2);
+      s.color.setHex(0xffb070);
+      s.intensity = 112;
+      s.angle = 1.08;
+      s.distance = 34;
+    } else {
+      s.position.set(0, 9.4, -62.4);
+      s.target.position.set(0, 0, -63.2);
+      s.color.setHex(0xff9a60);
+      s.intensity = 104;
+      s.angle = 1.1;
+      s.distance = 36;
+    }
+    s.target.updateMatrixWorld();
   }
 
   // ------------------------------------------------------------------ materials
@@ -722,22 +888,43 @@ export class World {
   // ------------------------------------------------------------------ lights
 
   private buildLights(): void {
-    const hemi = new THREE.HemisphereLight(0x5d86a5, 0x0a0808, 0.42);
+    const hemi = new THREE.HemisphereLight(0x5d86a5, 0x0a0808, 0.4);
     this.group.add(hemi);
     const dir = new THREE.DirectionalLight(0xffa268, 1.45);
     dir.position.set(6, 8.5, -17);
     dir.target.position.set(0, 0.5, 4);
     this.group.add(dir, dir.target);
 
-    this.pointLight(0x58c8ff, 26, 14, -5.9, 4.4, 2.0);
-    this.pointLight(0x58c8ff, 26, 14, 5.9, 4.4, 2.0);
+    // Key lights stay on in LOW. Accent lights turn off there to save shader work.
+    this.pointLight(0x58c8ff, 26, 14, -5.9, 4.4, 2.0, true);
+    this.pointLight(0x58c8ff, 26, 14, 5.9, 4.4, 2.0, true);
 
-    this.pointLight(0xff7a3a, 62, 23, 0, 8.0, -29.2);
-    this.pointLight(0x36f0c0, 28, 13, -6.8, 2.9, -34.4);
-    this.pointLight(0xff8a45, 26, 13, 6.4, 2.7, -23.6);
+    this.pointLight(0xff7a3a, 62, 23, 0, 8.0, -29.2, true);
+    this.pointLight(0x36f0c0, 28, 13, -6.8, 2.9, -34.4, false);
+    this.pointLight(0xff8a45, 26, 13, 6.4, 2.7, -23.6, false);
 
-    this.heartLight = this.pointLight(0xff5a22, 66, 28, 0, 7.7, -64.2);
-    this.pointLight(0xff6a3a, 24, 17, 0, 4.4, -55.0);
+    this.heartLight = this.pointLight(0xff5a22, 66, 28, 0, 7.7, -64.2, true);
+    this.pointLight(0xff6a3a, 24, 17, 0, 4.4, -55.0, true);
+
+    // Neon accent fills (balanced and cinematic only).
+    this.pointLight(0xff4fa3, 24, 24, 0, 7.4, 0.5, false);
+    this.pointLight(0x9fffe0, 22, 17, 0, 7.8, -37.2, false);
+    this.pointLight(0xffc27a, 22, 22, 0, 8.6, -56.4, false);
+
+    // Hero spotlight that casts the world shadows. It moves to the zone the
+    // player is in, so only one world shadow map is rendered at a time.
+    const hero = new THREE.SpotLight(0xbfe0ff, 84, 34, 1.02, 0.72, 1.8);
+    hero.castShadow = true;
+    hero.shadow.mapSize.set(1024, 1024);
+    hero.shadow.camera.near = 1.0;
+    hero.shadow.camera.far = 27;
+    hero.shadow.bias = -0.0007;
+    hero.shadow.normalBias = 0.04;
+    hero.position.set(6, 9.0, -0.4);
+    hero.target.position.set(0, 0, -0.4);
+    this.group.add(hero, hero.target);
+    this.heroSpot = hero;
+    this.heroZone = -1;
   }
 
   // ------------------------------------------------------------------ Cryo Deck 09
@@ -1580,6 +1767,139 @@ export class World {
 
   private polymerCrate(): THREE.MeshStandardMaterial {
     return new THREE.MeshStandardMaterial({ color: 0x0a0f14, metalness: 0.7, roughness: 0.62, envMapIntensity: 0.7 });
+  }
+
+  // ------------------------------------------------------------------ decor
+
+  /** Additive neon sign plane (registered for the tube flicker). */
+  private neonSign(text: string, sub: string, css: string, x: number, y: number, z: number, rotY: number, w: number, h: number, gain = 1.4): void {
+    const mat = new THREE.MeshBasicMaterial({
+      map: makeNeonTexture(text, sub, css),
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+      side: THREE.DoubleSide,
+    });
+    mat.color.setRGB(gain, gain, gain);
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = rotY;
+    mesh.renderOrder = 2;
+    this.detailGroup.add(mesh);
+    this.neonMats.push({ mat, hex: null, base: gain, phase: 1.3 + this.neonMats.length * 2.9 });
+  }
+
+  /**
+   * Extra detail for the top two tiers: neon signage, sagging cables and vines,
+   * wet-floor puddle decals and coloured accent tubes. All of it lives in one
+   * group that LOW hides in a single step.
+   */
+  private buildDecor(): void {
+    const m = this.mats;
+    const d = this.detailGroup;
+    const neonStrip = (hex: number, intensity: number): THREE.MeshBasicMaterial => {
+      const mat = new THREE.MeshBasicMaterial({ color: hdr(hex, intensity), toneMapped: false });
+      this.neonMats.push({ mat, hex, base: intensity, phase: 4.0 + this.neonMats.length * 3.7 });
+      return mat;
+    };
+
+    // ---- Cryo Deck neon (mounted between the wall pillars) ----
+    this.neonSign('HALCYON', 'ARK // ORISON DEEP SYSTEMS', '#5fe6ff', -11.62, 5.95, 6.02, Math.PI / 2, 2.9, 1.09, 1.25);
+    this.neonSign('CRYO 09', 'BAY 114 // STABLE', '#ff9a4d', -11.62, 5.95, -5.14, Math.PI / 2, 2.9, 1.09, 1.25);
+    this.neonSign('STAY AWAKE', 'THEY HEAR YOU', '#ff4fa3', 11.62, 5.95, 2.30, -Math.PI / 2, 2.9, 1.09, 1.3);
+    this.neonSign('NO SIGNAL', 'DECK 09 // OFFLINE', '#ff4636', 11.62, 5.95, -8.86, -Math.PI / 2, 2.9, 1.09, 1.2);
+    this.neonSign('LAST LIGHT', 'HALCYON // 19 YEARS', '#5fe6ff', 5.2, 7.5, 13.68, Math.PI, 4.2, 1.58, 1.15);
+    this.neonSign('OPEN PODS', 'SHE IS WAITING', '#ff4fa3', -5.2, 7.5, 13.68, Math.PI, 4.2, 1.58, 1.1);
+    for (const [x, z] of [[-8.9, 4.2], [8.9, -6.6], [-8.9, -9.4], [8.9, 9.0]] as const) {
+      this.box(3.0, 0.055, 0.14, neonStrip(0xff4fa3, 1.5), x, 8.3, z, { parent: d, ray: false, cast: false, recv: false });
+    }
+
+    // ---- Corridors: coloured accent tubes ----
+    this.box(0.06, 0.1, 4.0, neonStrip(0xff4fa3, 1.6), -3.06, 3.4, -14.0, { parent: d, ray: false, cast: false, recv: false });
+    this.box(0.06, 0.1, 6.2, neonStrip(0x5fe6ff, 1.5), 3.06, 3.5, -45.8, { parent: d, ray: false, cast: false, recv: false });
+
+    // ---- Orchard signage on the grow walls ----
+    this.neonSign('THE ORCHARD', 'SOMETHING GROWS', '#ffb04d', -10.86, 6.9, -29.2, Math.PI / 2, 4.4, 1.65, 1.05);
+    this.neonSign('STAY AWAKE', 'NINETEEN YEARS', '#ff4fa3', 10.86, 6.9, -34.0, -Math.PI / 2, 4.2, 1.58, 1.0);
+    this.neonSign('HALCYON', 'WE REMEMBER YOU', '#7fe9ff', 10.86, 6.9, -22.8, -Math.PI / 2, 3.8, 1.43, 0.95);
+
+    // ---- Choir Core signage around the ring ----
+    const cz = -60.8;
+    const coreSigns: [number, string, string, string, number][] = [
+      [0.62, 'THE CHOIR', 'WE STAYED AWAKE', '#ff4fa3', 0.85],
+      [-0.68, 'SING', 'NINETEEN YEARS', '#ffb04d', 0.85],
+      [2.25, 'HALCYON', 'NO MORE SLEEP', '#7fe9ff', 0.8],
+      [-2.3, 'NO EXIT', 'ORISON // 19.04', '#ff4636', 0.8],
+    ];
+    for (const [a, title, sub, css, gain] of coreSigns) {
+      this.neonSign(title, sub, css, Math.sin(a) * 10.95, 7.2, cz + Math.cos(a) * 10.95, a + Math.PI, 4.0, 1.5, gain);
+    }
+
+    // ---- Sagging ceiling cables: Cryo, corridors ----
+    const cable = (pts: [number, number, number][], r: number): void => {
+      this.tube(pts, r, m.darkMetal, 18, 5, d);
+    };
+    for (const z of [10.4, 2.2, -5.8]) {
+      cable([[-9.4, 8.9, z], [-6.2, 8.42, z - 0.7], [-2.4, 8.86, z], [2.2, 8.5, z - 0.6], [6.6, 8.9, z - 0.2], [9.6, 8.72, z - 0.8]], 0.045);
+      cable([[-8.8, 8.86, z + 0.5], [-3.0, 8.62, z + 0.3], [3.4, 8.78, z + 0.4], [8.9, 8.6, z + 0.2]], 0.03);
+    }
+    cable([[-2.3, 4.42, -11.7], [-2.05, 4.12, -12.9], [-2.35, 4.3, -14.2], [-2.0, 4.06, -15.4], [-2.3, 4.4, -16.3]], 0.035);
+    cable([[2.3, 4.42, -11.7], [2.0, 4.2, -13.2], [2.35, 4.32, -14.6], [2.1, 4.1, -15.8], [2.3, 4.4, -16.3]], 0.03);
+    cable([[-1.7, 4.44, -11.8], [-1.5, 4.26, -13.6], [-1.75, 4.4, -14.7], [-1.55, 4.22, -16.2]], 0.025);
+    cable([[-2.3, 4.42, -41.9], [-2.0, 4.1, -43.4], [-2.35, 4.3, -45.0], [-2.05, 4.05, -46.6], [-2.3, 4.4, -49.9]], 0.04);
+    cable([[2.3, 4.42, -41.9], [2.0, 4.18, -44.0], [2.35, 4.32, -46.0], [2.05, 4.08, -47.8], [2.3, 4.4, -49.9]], 0.03);
+
+    // ---- Orchard: hanging vines with glowing seed tips ----
+    for (const [x, z, len] of [[-7.2, -23.4, 2.6], [7.0, -25.8, 3.1], [-6.6, -34.4, 2.9], [6.8, -36.4, 2.4], [-9.2, -29.6, 2.2], [9.3, -30.6, 2.5]] as const) {
+      this.tube([[x, 9.9, z], [x + 0.35, 9.9 - len * 0.45, z + 0.2], [x - 0.2, 9.9 - len * 0.8, z - 0.15], [x + 0.15, 9.9 - len, z + 0.1]], 0.065, m.root, 16, 6, d);
+      const tip = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 8), neonStrip(0xff7a3a, 1.8));
+      tip.position.set(x + 0.15, 9.9 - len - 0.05, z + 0.1);
+      d.add(tip);
+    }
+
+    // ---- Core: drooping power trunks from the crown ----
+    for (const a of [0.9, -0.9, 2.0, -2.0, 2.75, -2.75]) {
+      cable(
+        [
+          [Math.sin(a) * 6.4, 9.9, cz + Math.cos(a) * 6.4],
+          [Math.sin(a) * 8.2, 9.0, cz + Math.cos(a) * 8.2],
+          [Math.sin(a) * 10.2, 7.6, cz + Math.cos(a) * 10.2],
+          [Math.sin(a) * 11.0, 6.0, cz + Math.cos(a) * 11.0],
+        ],
+        0.07,
+      );
+    }
+
+    // ---- Wet-floor puddle decals ----
+    const puddleMat = new THREE.MeshStandardMaterial({
+      color: 0x060b10,
+      metalness: 0.55,
+      roughness: 0.06,
+      envMapIntensity: 1.5,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const puddleGeo = new THREE.CircleGeometry(1, 28);
+    const puddles: [number, number, number, number, number][] = [
+      [2.4, 3.0, 1.7, 0.85, 0.4], [-3.6, -6.0, 1.25, 0.7, -0.3], [6.2, -2.4, 1.05, 0.5, 0.8], [-6.6, 7.2, 0.95, 0.5, 0.2],
+      [0.3, -14.2, 1.05, 0.62, 0.1],
+      [-0.4, -45.2, 1.15, 0.7, -0.2], [0.6, -47.9, 0.85, 0.55, 0.5],
+      [3.8, -25.2, 1.35, 0.72, 0.7], [-4.4, -33.6, 1.2, 0.62, -0.4], [4.6, -36.4, 1.05, 0.55, 0.3],
+      [3.6, -57.4, 1.3, 0.75, 0.5], [-4.2, -63.8, 1.2, 0.66, -0.5], [1.8, -67.0, 1.0, 0.6, 0.2],
+    ];
+    for (const [x, z, sx, sz, rot] of puddles) {
+      const p = new THREE.Mesh(puddleGeo, puddleMat);
+      p.rotation.x = -Math.PI / 2;
+      p.rotation.z = rot;
+      p.position.set(x, 0.014, z);
+      p.scale.set(sx, sz, 1);
+      d.add(p);
+    }
   }
 
   // ------------------------------------------------------------------ dust

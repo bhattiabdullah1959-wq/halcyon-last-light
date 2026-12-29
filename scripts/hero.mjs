@@ -26,13 +26,13 @@ const frames = (n = 2) =>
           else requestAnimationFrame(step);
         };
         requestAnimationFrame(step);
-        setTimeout(res, 30000);
+        setTimeout(res, 90000);
       }),
     n,
   );
 const sleep = (ms) => page.waitForTimeout(ms);
 const shot = async (name) => {
-  await page.screenshot({ path: `${OUT}/${name}.png` });
+  await page.screenshot({ path: `${OUT}/${name}.png`, timeout: 180000 });
   console.log('shot', name);
 };
 const click = (sel) => page.evaluate((s) => document.querySelector(s).click(), sel);
@@ -40,6 +40,11 @@ const click = (sel) => page.evaluate((s) => document.querySelector(s).click(), s
 try {
   await page.goto(URL, { waitUntil: 'load', timeout: 60000 });
   await page.waitForFunction(() => !!window.__halcyon, null, { timeout: 40000 });
+  await page.evaluate((q) => {
+    const g = window.__halcyon;
+    g.adaptive = false;
+    g.setQuality(q);
+  }, process.env.Q || 'cinematic');
   await page.evaluate(() => document.fonts.ready);
   await frames(3);
   await sleep(1500);
