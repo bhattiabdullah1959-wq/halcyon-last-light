@@ -117,9 +117,50 @@ interface Mats {
   polymer: THREE.MeshStandardMaterial;
   glove: THREE.MeshStandardMaterial;
   suit: THREE.MeshStandardMaterial;
+  steel: THREE.MeshStandardMaterial;
+  hazard: THREE.MeshStandardMaterial;
   cyan: THREE.MeshBasicMaterial;
   orange: THREE.MeshBasicMaterial;
   glass: THREE.MeshBasicMaterial;
+}
+
+/** The rig lives on this layer so the floor reflection pass skips it. */
+export const RIG_LAYER = 2;
+
+let hazardCache: THREE.CanvasTexture | null = null;
+
+/** Worn amber-and-black hazard stripes for ID tabs welded onto each weapon. */
+function hazardTexture(): THREE.CanvasTexture {
+  if (hazardCache) return hazardCache;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 32;
+  const g = c.getContext('2d');
+  if (g) {
+    g.fillStyle = '#d9962a';
+    g.fillRect(0, 0, 64, 32);
+    g.fillStyle = '#14181d';
+    for (let i = -32; i < 80; i += 16) {
+      g.beginPath();
+      g.moveTo(i, 32);
+      g.lineTo(i + 8, 32);
+      g.lineTo(i + 40, 0);
+      g.lineTo(i + 32, 0);
+      g.closePath();
+      g.fill();
+    }
+    // Scuffs and a chipped corner so the tab reads as painted metal, not vector art.
+    g.fillStyle = 'rgba(14, 17, 21, 0.4)';
+    g.fillRect(6, 22, 22, 3);
+    g.fillRect(38, 8, 16, 2);
+    g.fillStyle = '#2c343c';
+    g.fillRect(56, 26, 8, 6);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  hazardCache = t;
+  return t;
 }
 
 function makeMats(): Mats {
@@ -129,6 +170,8 @@ function makeMats(): Mats {
     polymer: new THREE.MeshStandardMaterial({ color: 0x11151a, metalness: 0.15, roughness: 0.84, envMapIntensity: 1.1 }),
     glove: new THREE.MeshStandardMaterial({ color: 0x1b1c1e, metalness: 0.1, roughness: 0.8, envMapIntensity: 1.0 }),
     suit: new THREE.MeshStandardMaterial({ color: 0x131b23, metalness: 0.25, roughness: 0.74, envMapIntensity: 1.0 }),
+    steel: new THREE.MeshStandardMaterial({ color: 0x8b98a4, metalness: 0.95, roughness: 0.28, envMapIntensity: 2.0 }),
+    hazard: new THREE.MeshStandardMaterial({ map: hazardTexture(), metalness: 0.25, roughness: 0.62, envMapIntensity: 0.9 }),
     cyan: new THREE.MeshBasicMaterial({ color: hdr(0x7fe7ff, 2.4), toneMapped: false }),
     orange: new THREE.MeshBasicMaterial({ color: hdr(0xff7a2e, 2.6), toneMapped: false }),
     glass: new THREE.MeshBasicMaterial({
@@ -166,13 +209,28 @@ function sphere(parent: THREE.Object3D, r: number, mat: THREE.Material, x: numbe
   return m;
 }
 
+function bolt(parent: THREE.Object3D, mat: THREE.Material, x: number, y: number, z: number, axis: 'y' | 'x' = 'y'): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.0085, 0.012, 6), mat);
+  m.position.set(x, y, z);
+  if (axis === 'x') m.rotation.z = Math.PI / 2;
+  parent.add(m);
+  return m;
+}
+
 function addRightArm(g: THREE.Group, m: Mats, gx: number, gy: number, gz: number, rx = -0.2): void {
   // Glove wrapped around the grip.
   sphere(g, 0.058, m.glove, gx + 0.008, gy, gz, 0.92, 1.55, 1.05).rotation.x = rx;
   box(g, 0.095, 0.035, 0.08, m.cyan, gx + 0.03, gy - 0.005, gz + 0.01, rx, 0, 0);
+  // Armoured knuckle plates and a steel plate across the back of the hand.
+  for (let i = 0; i < 3; i++) box(g, 0.022, 0.038, 0.024, m.dark, gx + 0.052, gy + 0.02 - i * 0.004, gz - 0.036 + i * 0.03, rx, 0, 0);
+  box(g, 0.012, 0.06, 0.08, m.steel, gx + 0.058, gy - 0.012, gz + 0.012, rx, 0, 0);
   // Forearm dropping out of the bottom-right of the frame.
   box(g, 0.086, 0.09, 0.46, m.suit, gx + 0.075, gy - 0.14, gz + 0.24, 0.6, -0.12, -0.08);
   box(g, 0.092, 0.03, 0.42, m.dark, gx + 0.079, gy - 0.155, gz + 0.25, 0.6, -0.12, -0.08);
+  // Cuff band, emergency tab and a wrist terminal that glows against the suit.
+  box(g, 0.094, 0.038, 0.026, m.orange, gx + 0.072, gy - 0.128, gz + 0.172, 0.6, -0.12, -0.08);
+  box(g, 0.034, 0.06, 0.1, m.dark, gx + 0.088, gy - 0.09, gz + 0.118, 0.55, -0.12, -0.08);
+  box(g, 0.008, 0.024, 0.06, m.cyan, gx + 0.106, gy - 0.082, gz + 0.113, 0.55, -0.12, -0.08);
   box(g, 0.096, 0.1, 0.11, m.glove, gx + 0.038, gy - 0.075, gz + 0.1, 0.55, -0.1, -0.05);
 }
 
@@ -180,8 +238,12 @@ function addLeftArm(g: THREE.Group, m: Mats, x: number, y: number, z: number): v
   // Forearm reaching in from the lower left to the handguard.
   box(g, 0.082, 0.085, 0.48, m.suit, x - 0.1, y - 0.115, z + 0.24, 0.58, 0.32, 0.3);
   box(g, 0.088, 0.028, 0.44, m.dark, x - 0.105, y - 0.135, z + 0.245, 0.58, 0.32, 0.3);
+  // Cuff band with a suit status light, then the support hand.
+  box(g, 0.09, 0.036, 0.026, m.dark, x - 0.082, y - 0.112, z + 0.168, 0.58, 0.32, 0.3);
+  box(g, 0.014, 0.018, 0.04, m.cyan, x - 0.064, y - 0.09, z + 0.168, 0.58, 0.32, 0.3);
   sphere(g, 0.055, m.glove, x - 0.012, y, z + 0.02, 1.25, 0.9, 1.25);
   box(g, 0.09, 0.03, 0.07, m.orange, x - 0.012, y - 0.008, z + 0.02, 0, 0.3, 0);
+  box(g, 0.066, 0.016, 0.03, m.steel, x - 0.012, y + 0.036, z + 0.02, 0, 0.3, 0);
 }
 
 function addFlash(g: THREE.Group, color: number): { flash: THREE.Group; mat: THREE.MeshBasicMaterial } {
@@ -238,6 +300,21 @@ function buildPistol(m: Mats, withHands: boolean): Built {
   box(g, 0.07, 0.19, 0.085, m.polymer, 0, -0.07, 0.035, -0.22);
   box(g, 0.074, 0.02, 0.075, m.orange, 0, -0.105, 0.055, -0.22);
   box(g, 0.077, 0.022, 0.105, m.dark, 0, -0.172, 0.058, -0.22);
+  // Grip panel lines, steel butt plate and the hazard tab on the slide.
+  box(g, 0.073, 0.012, 0.076, m.dark, 0, -0.042, 0.049, -0.22);
+  box(g, 0.073, 0.012, 0.076, m.dark, 0, -0.14, 0.068, -0.22);
+  box(g, 0.058, 0.024, 0.012, m.steel, 0, -0.19, 0.083, -0.22);
+  box(g, 0.004, 0.036, 0.085, m.hazard, -0.039, 0.056, -0.12);
+  box(g, 0.004, 0.036, 0.085, m.hazard, 0.039, 0.056, -0.12);
+  // Ejection port with the barrel hood showing through it.
+  box(g, 0.006, 0.03, 0.085, m.dark, 0.0395, 0.092, -0.115);
+  box(g, 0.004, 0.016, 0.06, m.steel, 0.042, 0.092, -0.115);
+  // Front cocking serrations.
+  for (let i = 0; i < 3; i++) box(g, 0.08, 0.062, 0.008, m.dark, 0, 0.075, -0.3 - i * 0.018);
+  for (const z of [-0.03, -0.2]) {
+    bolt(g, m.steel, -0.035, 0.028, z, 'x');
+    bolt(g, m.steel, 0.035, 0.028, z, 'x');
+  }
   // Sights (glowing dots)
   box(g, 0.012, 0.016, 0.02, m.dark, -0.026, 0.142, 0.0);
   box(g, 0.012, 0.016, 0.02, m.dark, 0.026, 0.142, 0.0);
@@ -283,6 +360,24 @@ function buildRifle(m: Mats, withHands: boolean): Built {
   // Magazine
   box(g, 0.056, 0.18, 0.11, m.dark, 0, -0.075, -0.12, 0.16);
   box(g, 0.06, 0.018, 0.09, m.cyan, 0, -0.115, -0.1, 0.16);
+  box(g, 0.06, 0.014, 0.1, m.steel, 0, -0.164, -0.134, 0.16);
+  // Top rail teeth in front of the sight, hex bolts on the handguard.
+  for (let i = 0; i < 6; i++) box(g, 0.056, 0.01, 0.02, m.dark, 0, 0.14, -0.196 - i * 0.042);
+  for (const z of [-0.31, -0.41, -0.51]) {
+    bolt(g, m.steel, -0.037, 0.042, z, 'x');
+    bolt(g, m.steel, 0.037, 0.042, z, 'x');
+  }
+  // Hazard plates on the receiver, a serial plate and the charging handle.
+  box(g, 0.004, 0.034, 0.1, m.hazard, -0.038, 0.048, 0.02);
+  box(g, 0.004, 0.034, 0.1, m.hazard, 0.038, 0.048, 0.02);
+  box(g, 0.004, 0.018, 0.07, m.steel, 0.0375, 0.05, -0.17);
+  box(g, 0.034, 0.018, 0.05, m.steel, 0.052, 0.1, -0.12);
+  box(g, 0.018, 0.032, 0.022, m.steel, 0.07, 0.1, -0.12);
+  // Cheek pad and ribbed butt pad on the stock.
+  box(g, 0.058, 0.014, 0.16, m.dark, 0, 0.09, 0.27);
+  for (let i = 0; i < 3; i++) box(g, 0.064, 0.018, 0.01, m.polymer, 0, 0.07 - i * 0.045, 0.42);
+  bolt(g, m.steel, -0.03, 0.04, 0.32, 'x');
+  bolt(g, m.steel, 0.03, 0.04, 0.32, 'x');
   // Holo sight
   box(g, 0.06, 0.022, 0.12, m.dark, 0, 0.142, -0.08);
   box(g, 0.014, 0.08, 0.09, m.metal, -0.039, 0.185, -0.08);
@@ -327,11 +422,22 @@ function buildShotgun(m: Mats, withHands: boolean): Built {
   box(g, 0.064, 0.17, 0.082, m.polymer, 0, -0.075, 0.08, -0.22);
   box(g, 0.014, 0.012, 0.1, m.dark, 0, -0.04, -0.01);
   box(g, 0.012, 0.05, 0.012, m.metal, 0, -0.015, 0.0, 0.3, 0, 0);
-  // Spare shells on the left side of the receiver
+  // Spare shells on the left side of the receiver, held by a steel card.
   for (let i = 0; i < 4; i++) {
     cyl(g, 0.017, 0.017, 0.062, m.orange, -0.057, 0.03 + (i % 2) * 0.06, -0.02 + Math.floor(i / 2) * 0.09, 10);
     cyl(g, 0.018, 0.018, 0.012, m.metal, -0.057, 0.03 + (i % 2) * 0.06, -0.052 + Math.floor(i / 2) * 0.09, 10);
   }
+  box(g, 0.01, 0.022, 0.2, m.dark, -0.073, 0.06, 0.015);
+  for (const z of [0.005, 0.095]) box(g, 0.012, 0.05, 0.014, m.steel, -0.068, 0.06, z);
+  // Hazard tabs on the receiver and stock, hex bolts, barrel clamp.
+  box(g, 0.004, 0.05, 0.12, m.hazard, 0.045, 0.04, -0.1);
+  box(g, 0.004, 0.05, 0.14, m.hazard, 0.032, 0.045, 0.27);
+  box(g, 0.004, 0.05, 0.14, m.hazard, -0.032, 0.045, 0.27);
+  bolt(g, m.steel, 0.045, 0.1, -0.2, 'x');
+  bolt(g, m.steel, 0.045, 0.1, 0.06, 'x');
+  bolt(g, m.steel, -0.045, 0.1, 0.09, 'x');
+  bolt(g, m.steel, 0.045, 0.02, 0.06, 'x');
+  box(g, 0.076, 0.02, 0.032, m.steel, 0, 0.08, -0.68);
   // Sights
   box(g, 0.014, 0.02, 0.022, m.dark, 0, 0.164, 0.04);
   box(g, 0.012, 0.024, 0.024, m.dark, 0, 0.168, -0.73);

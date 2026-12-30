@@ -1,6 +1,81 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { getBeamTexture, getGlowTexture, hdr } from './textures';
-import { buildWeaponProp, type WeaponId } from './weapons';
+import { buildWeaponProp, RIG_LAYER, type WeaponId } from './weapons';
+
+/**
+ * Wet-floor shader for the Reflector pass. The reflector renders the scene
+ * mirrored at low resolution; this shader keeps only the refracted pools: a
+ * procedural puddle field, a sharp shoreline, rain rings and a short vertical
+ * smear so neon streaks run down the wet asphalt. Output is additive HDR.
+ */
+const WET_SHADER = {
+  name: 'WetFloorShader',
+  uniforms: {
+    color: { value: null as THREE.Color | null },
+    tDiffuse: { value: null as THREE.Texture | null },
+    textureMatrix: { value: null as THREE.Matrix4 | null },
+    uTime: { value: 0 },
+    uWet: { value: 1 },
+  },
+  vertexShader: /* glsl */ `
+    uniform mat4 textureMatrix;
+    varying vec4 vUv;
+    varying vec3 vWorld;
+    varying vec2 vLocal;
+    void main() {
+      vUv = textureMatrix * vec4( position, 1.0 );
+      vLocal = uv;
+      vWorld = ( modelMatrix * vec4( position, 1.0 ) ).xyz;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
+    }`,
+  fragmentShader: /* glsl */ `
+    uniform vec3 color;
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uWet;
+    varying vec4 vUv;
+    varying vec3 vWorld;
+    varying vec2 vLocal;
+    float hash21( vec2 p ) {
+      p = fract( p * vec2( 123.34, 456.21 ) );
+      p += dot( p, p + 45.32 );
+      return fract( p.x * p.y );
+    }
+    float vnoise( vec2 p ) {
+      vec2 i = floor( p );
+      vec2 f = fract( p );
+      f = f * f * ( 3.0 - 2.0 * f );
+      float a = hash21( i );
+      float b = hash21( i + vec2( 1.0, 0.0 ) );
+      float c = hash21( i + vec2( 0.0, 1.0 ) );
+      float d = hash21( i + vec2( 1.0, 1.0 ) );
+      return mix( mix( a, b, f.x ), mix( c, d, f.x ), f.y );
+    }
+    float fbm( vec2 p ) {
+      float s = 0.0;
+      float a = 0.5;
+      for ( int i = 0; i < 4; i++ ) {
+        s += a * vnoise( p );
+        p = p * 2.03 + vec2( 11.7, 5.3 );
+        a *= 0.5;
+      }
+      return s;
+    }
+    void main() {
+      vec2 p = vWorld.xz;
+      float n = fbm( p * 0.42 + vec2( 2.3, 8.1 ) ) + 0.22 * fbm( p * 1.7 + vec2( 5.0, 1.0 ) );
+      float edge = smoothstep( 0.0, 0.1, vLocal.x ) * smoothstep( 1.0, 0.9, vLocal.x ) * smoothstep( 0.0, 0.1, vLocal.y ) * smoothstep( 1.0, 0.9, vLocal.y );
+      float wet = smoothstep( 0.6, 0.8, n ) * edge * uWet;
+      vec2 uv = vUv.xy / max( 0.0001, vUv.w );
+      float r1 = sin( p.x * 7.0 + uTime * 4.6 ) + sin( p.y * 9.0 - uTime * 3.9 ) + sin( ( p.x + p.y ) * 13.0 + uTime * 6.3 );
+      uv += vec2( r1 * 0.0011, r1 * 0.0007 );
+      vec3 refl = texture2D( tDiffuse, uv ).rgb;
+      refl += texture2D( tDiffuse, uv + vec2( 0.0, 0.012 ) ).rgb * 0.35;
+      refl /= 1.35;
+      gl_FragColor = vec4( refl * color, wet );
+    }`,
+};
 
 export type GateId = 'A' | 'B' | 'C';
 
@@ -446,6 +521,10 @@ export interface WorldQuality {
   beams: boolean;
   dust: boolean;
   decor: boolean;
+  /** Wet-floor reflection pass. */
+  reflections: boolean;
+  /** Rain (Orchard) and rising embers (Core). */
+  weather: boolean;
 }
 
 /**
@@ -485,9 +564,24 @@ export class World {
   private heroSpot: THREE.SpotLight | null = null;
   private heroZone = -1;
   private quality: WorldQuality | null = null;
+  private camera: THREE.Camera | null;
+  private reflectors: { mesh: Reflector; zone: number; mat: THREE.ShaderMaterial }[] = [];
+  private rain: THREE.LineSegments | null = null;
+  private rainPos: Float32Array | null = null;
+  private rainSeed: Float32Array | null = null;
+  private rainCount = 0;
+  private embers: THREE.Points | null = null;
+  private emberPos: Float32Array | null = null;
+  private emberSeed: Float32Array | null = null;
+  private emberCount = 0;
+  private fogScale = 1;
+  private puddleMat: THREE.MeshStandardMaterial | null = null;
+  /** Where rain and embers wrap around: the player's eye position. */
+  readonly weatherFocus = new THREE.Vector3(0, 1.7, 9.5);
 
-  constructor(scene: THREE.Scene, anisotropy: number) {
+  constructor(scene: THREE.Scene, anisotropy: number, camera: THREE.Camera | null = null) {
     this.scene = scene;
+    this.camera = camera;
     (THREE.Texture as unknown as { DEFAULT_ANISOTROPY?: number }).DEFAULT_ANISOTROPY = anisotropy;
     this.group.name = 'world';
     scene.add(this.group);
@@ -502,6 +596,8 @@ export class World {
     this.buildCorridors();
     this.buildDecor();
     this.buildDust();
+    this.buildReflections();
+    this.buildWeather();
     scene.fog = new THREE.FogExp2(this.fogTargetColor.getHex(), this.fogTargetDensity);
   }
 
@@ -566,8 +662,13 @@ export class World {
     this.fogTargetDensity = z.density;
     if (instant && this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.fogTargetColor);
-      this.scene.fog.density = this.fogTargetDensity;
+      this.scene.fog.density = this.fogTargetDensity * this.fogScale;
     }
+  }
+
+  /** Fog density multiplier from the settings panel (0..1.5). */
+  setFogScale(scale: number): void {
+    this.fogScale = Math.max(0, Math.min(1.5, scale));
   }
 
   setGate(id: GateId, open: boolean): void {
@@ -643,7 +744,8 @@ export class World {
     if (this.scene.fog instanceof THREE.FogExp2) {
       const k = 1 - Math.exp(-dt * 1.6);
       this.scene.fog.color.lerp(this.fogTargetColor, k);
-      this.scene.fog.density += (this.fogTargetDensity - this.scene.fog.density) * k;
+      const targetDensity = this.fogTargetDensity * this.fogScale;
+      this.scene.fog.density += (targetDensity - this.scene.fog.density) * k;
     }
     // Planet window
     if (this.planetMat) this.planetMat.uniforms.uTime.value = time;
@@ -707,6 +809,7 @@ export class World {
       d.points.rotation.y += dt * d.speed;
       d.points.position.y = d.baseY + Math.sin(time * 0.22 + d.phase) * 0.16;
     }
+    this.updateWeather(dt, time);
   }
 
   // ------------------------------------------------------------------ helpers
@@ -797,11 +900,23 @@ export class World {
       }
       hero.shadow.needsUpdate = true;
     }
+    if (this.puddleMat) {
+      this.puddleMat.opacity = q.reflections ? 0.78 : 0.55;
+      this.puddleMat.roughness = q.reflections ? 0.04 : 0.06;
+    }
+    this.updateReflectorVisibility();
+  }
+
+  /** Only the reflector of the current zone is drawn (and re-rendered) each frame. */
+  private updateReflectorVisibility(): void {
+    const on = !!this.quality?.reflections;
+    for (const r of this.reflectors) r.mesh.visible = on && this.zoneIndex === r.zone;
   }
 
   /** Move the single hero shadow spotlight to the zone the player is in. */
   private applyHeroZone(zone: number): void {
     this.heroZone = zone;
+    this.updateReflectorVisibility();
     const s = this.heroSpot;
     if (!s) return;
     if (zone === 0) {
@@ -1892,6 +2007,7 @@ export class World {
       [3.8, -25.2, 1.35, 0.72, 0.7], [-4.4, -33.6, 1.2, 0.62, -0.4], [4.6, -36.4, 1.05, 0.55, 0.3],
       [3.6, -57.4, 1.3, 0.75, 0.5], [-4.2, -63.8, 1.2, 0.66, -0.5], [1.8, -67.0, 1.0, 0.6, 0.2],
     ];
+    this.puddleMat = puddleMat;
     for (const [x, z, sx, sz, rot] of puddles) {
       const p = new THREE.Mesh(puddleGeo, puddleMat);
       p.rotation.x = -Math.PI / 2;
@@ -1899,6 +2015,184 @@ export class World {
       p.position.set(x, 0.014, z);
       p.scale.set(sx, sz, 1);
       d.add(p);
+    }
+  }
+
+  // ------------------------------------------------------------------ wet floor
+
+  /**
+   * One mirror plane per zone, rendered at 384x216 into an HDR target and
+   * composited additively by WET_SHADER. The rig sits on RIG_LAYER so the
+   * first-person weapon never shows up in a puddle.
+   */
+  private buildReflections(): void {
+    const defs: { zone: number; w: number; h: number; x: number; z: number }[] = [
+      { zone: 0, w: 23, h: 25, x: 0, z: 1.0 },
+      { zone: 1, w: 21, h: 21, x: 0, z: -30.5 },
+      { zone: 2, w: 20, h: 18.5, x: 0, z: -60.8 },
+    ];
+    for (const def of defs) {
+      const refl = new Reflector(new THREE.PlaneGeometry(def.w, def.h), {
+        textureWidth: 384,
+        textureHeight: 216,
+        clipBias: 0.004,
+        multisample: 0,
+        shader: WET_SHADER,
+      });
+      refl.name = `wet-floor-${def.zone}`;
+      refl.rotation.x = -Math.PI / 2;
+      refl.position.set(def.x, 0.012, def.z);
+      refl.renderOrder = 1;
+      const mat = refl.material as THREE.ShaderMaterial;
+      mat.transparent = true;
+      mat.blending = THREE.AdditiveBlending;
+      mat.depthWrite = false;
+      mat.toneMapped = false;
+      mat.uniforms.color.value?.setRGB(1.5, 1.58, 1.72);
+      mat.uniforms.uWet.value = 1;
+      if (this.camera) refl.getReflectionCamera(this.camera).layers.disable(RIG_LAYER);
+      refl.visible = false;
+      this.group.add(refl);
+      this.reflectors.push({ mesh: refl, zone: def.zone, mat });
+    }
+  }
+
+  // ------------------------------------------------------------------ weather
+
+  /**
+   * Two long-lived particle systems: irrigation rain over the Orchard and slow
+   * embers over the Choir Core. Both wrap around weatherFocus, so they follow
+   * the player without sliding with the camera.
+   */
+  private buildWeather(): void {
+    // Rain: line segments, one per drop, 9.6 m tall column around the Orchard.
+    const drops = 820;
+    const rnd = mulberry(4242);
+    this.rainCount = drops;
+    this.rainPos = new Float32Array(drops * 6);
+    this.rainSeed = new Float32Array(drops * 3);
+    for (let i = 0; i < drops; i++) {
+      const x = (rnd() * 2 - 1) * 12.5;
+      const y = 0.2 + rnd() * 9.2;
+      const z = -30.2 + (rnd() * 2 - 1) * 11.5;
+      const len = 0.34 + rnd() * 0.38;
+      const o = i * 6;
+      this.rainPos[o] = x;
+      this.rainPos[o + 1] = y;
+      this.rainPos[o + 2] = z;
+      this.rainPos[o + 3] = x;
+      this.rainPos[o + 4] = y - len;
+      this.rainPos[o + 5] = z;
+      this.rainSeed[i * 3] = 11 + rnd() * 7;
+      this.rainSeed[i * 3 + 1] = rnd() * 6.283;
+      this.rainSeed[i * 3 + 2] = len;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
+    const rainMat = new THREE.LineBasicMaterial({
+      color: hdr(0xc4e9ff, 0.95),
+      transparent: true,
+      opacity: 0.36,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    this.rain = new THREE.LineSegments(rainGeo, rainMat);
+    this.rain.name = 'fx-rain';
+    this.rain.frustumCulled = false;
+    this.rain.renderOrder = 3;
+    this.rain.visible = false;
+    this.group.add(this.rain);
+
+    // Embers: slow orange motes drifting up through the Core.
+    const motes = 170;
+    const rnd2 = mulberry(9091);
+    this.emberCount = motes;
+    this.emberPos = new Float32Array(motes * 3);
+    this.emberSeed = new Float32Array(motes * 2);
+    for (let i = 0; i < motes; i++) {
+      this.emberPos[i * 3] = (rnd2() * 2 - 1) * 10.5;
+      this.emberPos[i * 3 + 1] = 0.15 + rnd2() * 9.0;
+      this.emberPos[i * 3 + 2] = -60.8 + (rnd2() * 2 - 1) * 9.0;
+      this.emberSeed[i * 2] = 0.22 + rnd2() * 0.5;
+      this.emberSeed[i * 2 + 1] = rnd2() * 6.283;
+    }
+    const emberGeo = new THREE.BufferGeometry();
+    emberGeo.setAttribute('position', new THREE.BufferAttribute(this.emberPos, 3));
+    const emberMat = new THREE.PointsMaterial({
+      color: hdr(0xffa25a, 2.1),
+      size: 0.072,
+      map: getGlowTexture(),
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+      toneMapped: false,
+    });
+    this.embers = new THREE.Points(emberGeo, emberMat);
+    this.embers.name = 'fx-embers';
+    this.embers.frustumCulled = false;
+    this.embers.renderOrder = 2;
+    this.embers.visible = false;
+    this.group.add(this.embers);
+  }
+
+  private updateWeather(dt: number, time: number): void {
+    const on = !!this.quality?.weather;
+    const f = this.weatherFocus;
+    if (this.rain) {
+      const onRain = on && this.zoneIndex === 1;
+      this.rain.visible = onRain;
+      if (onRain && this.rainPos && this.rainSeed) {
+        const pos = this.rainPos;
+        const seed = this.rainSeed;
+        const wind = 1.0 + Math.sin(time * 0.35) * 1.2;
+        for (let i = 0; i < this.rainCount; i++) {
+          const o = i * 6;
+          const s = i * 3;
+          let x = pos[o] + (wind + Math.sin(time * 1.7 + seed[s + 1]) * 0.6) * dt;
+          let y = pos[o + 1] - seed[s] * dt;
+          let z = pos[o + 2];
+          if (y < 0.03) y += 9.6;
+          if (x < f.x - 12.5) x += 25;
+          else if (x > f.x + 12.5) x -= 25;
+          if (z < f.z - 11.5) z += 23;
+          else if (z > f.z + 11.5) z -= 23;
+          const len = seed[s + 2];
+          pos[o] = x;
+          pos[o + 1] = y;
+          pos[o + 2] = z;
+          pos[o + 3] = x - wind * 0.035;
+          pos[o + 4] = y - len;
+          pos[o + 5] = z;
+        }
+        (this.rain.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      }
+    }
+    if (this.embers) {
+      const onEmbers = on && this.zoneIndex === 2;
+      this.embers.visible = onEmbers;
+      if (onEmbers && this.emberPos && this.emberSeed) {
+        const pos = this.emberPos;
+        const seed = this.emberSeed;
+        for (let i = 0; i < this.emberCount; i++) {
+          const o = i * 3;
+          const s = i * 2;
+          let x = pos[o] + Math.sin(time * 0.8 + seed[s + 1]) * 0.42 * dt;
+          let y = pos[o + 1] + seed[s] * dt;
+          let z = pos[o + 2] + Math.cos(time * 0.6 + seed[s + 1] * 1.7) * 0.3 * dt;
+          if (y > 9.2) y -= 9.0;
+          if (x < f.x - 10.5) x += 21;
+          else if (x > f.x + 10.5) x -= 21;
+          if (z < f.z - 9) z += 18;
+          else if (z > f.z + 9) z -= 18;
+          pos[o] = x;
+          pos[o + 1] = y;
+          pos[o + 2] = z;
+        }
+        (this.embers.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+      }
     }
   }
 

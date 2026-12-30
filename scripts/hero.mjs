@@ -50,6 +50,14 @@ try {
   await sleep(1500);
   await shot('title');
 
+  // Visual config panel (preset tiles + grouped controls)
+  await click('#btn-settings');
+  await frames(1);
+  await sleep(500);
+  await shot('settings');
+  await click('#btn-settings-close');
+  await frames(1);
+
   await click('#btn-start');
   await frames(1);
   await page.evaluate(() => {
@@ -59,6 +67,20 @@ try {
   await frames(3);
   await sleep(500);
   await shot('cryo');
+
+  // Wet floor: look down at the Cryo Deck puddles with the mirror pass on
+  await page.evaluate(() => {
+    const g = window.__halcyon;
+    g.playerPos.set(1.6, 0, 0.2);
+    g.playerY = 0;
+    g.yaw = 0.55;
+    g.pitch = -0.72;
+    g.hp = 100;
+    g.clearCombat();
+  });
+  await frames(5);
+  await sleep(900);
+  await shot('wet-floor');
 
   // Cryo ambush after relay
   await page.evaluate(() => {
@@ -89,7 +111,7 @@ try {
     g.playerPos.set(0, 0, -21.6);
     g.playerY = 0;
     g.yaw = 0.03;
-    g.pitch = 0.04;
+    g.pitch = -0.1;
     g.hp = 100;
     g.clearCombat();
     g.startOrchardWave(false);
@@ -100,6 +122,19 @@ try {
     g.hp = 100;
   });
   await shot('orchard');
+
+  // Orchard rain on the wet floor: closer to the puddles, looking down the hall
+  await page.evaluate(() => {
+    const g = window.__halcyon;
+    g.playerPos.set(1.0, 0, -25.2);
+    g.playerY = 0;
+    g.yaw = 0.04;
+    g.pitch = -0.32;
+    g.hp = 100;
+  });
+  await frames(4);
+  await sleep(400);
+  await shot('orchard-rain');
 
   // Boss
   await page.evaluate(() => {

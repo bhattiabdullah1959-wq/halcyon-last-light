@@ -40,6 +40,10 @@ export interface QualityProfile {
   dust: boolean;
   /** Extra decor: neon signs, cables, puddles, accent tubes. */
   decor: boolean;
+  /** Wet-floor pass: a second, low-res scene render mirrored in the floor puddles. */
+  reflections: boolean;
+  /** Weather pass: irrigation rain in the Orchard, rising embers in the Core. */
+  weather: boolean;
   envIntensity: number;
 }
 
@@ -49,7 +53,7 @@ export const QUALITY_PROFILES: Record<Quality, QualityProfile> = {
   cinematic: {
     id: 'cinematic',
     label: 'CINEMATIC',
-    blurb: 'Full cast shadows, comic ink lines, neon decor, 4x smoothing and the highest render scale. Best for a dedicated graphics card.',
+    blurb: 'Full cast shadows, comic ink lines, neon decor, wet-floor reflections, rain and embers, 4x smoothing and the highest render scale. Best for a dedicated graphics card.',
     dprMax: 1.5,
     baseScale: 1,
     adaptiveMin: 0.65,
@@ -70,12 +74,14 @@ export const QUALITY_PROFILES: Record<Quality, QualityProfile> = {
     beams: true,
     dust: true,
     decor: true,
+    reflections: true,
+    weather: true,
     envIntensity: 0.34,
   },
   balanced: {
     id: 'balanced',
     label: 'BALANCED',
-    blurb: 'Cast shadows and light ink lines at half the shadow detail, 2x smoothing, key lights only, decor on. Good for most laptops and integrated graphics.',
+    blurb: 'Cast shadows and light ink lines at half the shadow detail, 2x smoothing, key lights only, decor and weather on, no floor reflections. Good for most laptops and integrated graphics.',
     dprMax: 1,
     baseScale: 1,
     adaptiveMin: 0.55,
@@ -96,6 +102,8 @@ export const QUALITY_PROFILES: Record<Quality, QualityProfile> = {
     beams: true,
     dust: true,
     decor: true,
+    reflections: false,
+    weather: true,
     envIntensity: 0.3,
   },
   low: {
@@ -122,6 +130,8 @@ export const QUALITY_PROFILES: Record<Quality, QualityProfile> = {
     beams: false,
     dust: false,
     decor: false,
+    reflections: false,
+    weather: false,
     envIntensity: 0.3,
   },
 };
@@ -218,13 +228,23 @@ export interface CustomSettings {
   adaptive: boolean;
   /** Mouse look speed multiplier (0.4..2). */
   sensitivity: number;
+  /** Wet-floor reflections on or off (still limited by the tier). */
+  reflections: boolean;
+  /** Rain in the Orchard and embers in the Core (still limited by the tier). */
+  weather: boolean;
+  /** Chromatic aberration multiplier on top of the tier (0..1.6). */
+  chroma: number;
+  /** Fog density multiplier (0..1.5). */
+  fog: number;
+  /** CRT scanline overlay on or off. */
+  scan: boolean;
 }
 
 export const SETTINGS_KEY = 'halcyon-settings-v1';
 export const SHADOW_SIZES = [512, 1024, 2048, 4096];
 
 export function defaultSettings(): CustomSettings {
-  return { shadow: true, shadowSize: 0, ink: null, bloom: 1, renderScale: 1, fov: 74, grain: 1, adaptive: true, sensitivity: 1 };
+  return { shadow: true, shadowSize: 0, ink: null, bloom: 1, renderScale: 1, fov: 74, grain: 1, adaptive: true, sensitivity: 1, reflections: true, weather: true, chroma: 1, fog: 1, scan: true };
 }
 
 function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
@@ -247,6 +267,11 @@ export function sanitizeSettings(raw: unknown): CustomSettings {
   s.grain = clampNum(r.grain, 0, 1.5, 1);
   if (typeof r.adaptive === 'boolean') s.adaptive = r.adaptive;
   s.sensitivity = clampNum(r.sensitivity, 0.4, 2, 1);
+  if (typeof r.reflections === 'boolean') s.reflections = r.reflections;
+  if (typeof r.weather === 'boolean') s.weather = r.weather;
+  s.chroma = clampNum(r.chroma, 0, 1.6, 1);
+  s.fog = clampNum(r.fog, 0, 1.5, 1);
+  if (typeof r.scan === 'boolean') s.scan = r.scan;
   return s;
 }
 

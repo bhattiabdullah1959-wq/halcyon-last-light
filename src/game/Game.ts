@@ -8,7 +8,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { World, type GateId, type ShardNode } from './world';
 import { Effects } from './effects';
 import { AudioEngine, type Mood } from './audio';
-import { WEAPON_DEFS, WEAPON_ORDER, buildWeaponRig, type WeaponDef, type WeaponId, type WeaponRig } from './weapons';
+import { RIG_LAYER, WEAPON_DEFS, WEAPON_ORDER, buildWeaponRig, type WeaponDef, type WeaponId, type WeaponRig } from './weapons';
 import { buildHusk, buildWarden, buildCantor, type EnemyKind, type EnemyModel } from './enemies';
 import { CHAPTERS, SHARDS, ENDINGS, CHOICES, SPEAKER_LABEL, type DialogueLine, type Speaker, type ShardEntry } from './story';
 import { getGlowTexture, hdr } from './textures';
@@ -491,8 +491,12 @@ export class Game {
     this.camera.add(fill);
 
     this.rig = buildWeaponRig(this.camera);
+    // The rig only exists on RIG_LAYER: the main camera draws it, the mirrored
+    // wet-floor cameras do not, so no gun ghosts appear in the puddles.
+    this.rig.root.traverse((o) => o.layers.set(RIG_LAYER));
+    this.camera.layers.enable(RIG_LAYER);
 
-    this.world = new World(this.scene, this.renderer.capabilities.getMaxAnisotropy());
+    this.world = new World(this.scene, this.renderer.capabilities.getMaxAnisotropy(), this.camera);
     this.effects = new Effects(this.scene);
     this.effects.camera = this.camera;
 
@@ -765,12 +769,41 @@ export class Game {
       this.custom.sensitivity = Math.max(0.4, Math.min(2, v / 100));
       this.applySettings();
     });
+    on('set-reflections', 'click', () => {
+      this.custom.reflections = !this.custom.reflections;
+      this.applySettings();
+    });
+    on('set-weather', 'click', () => {
+      this.custom.weather = !this.custom.weather;
+      this.applySettings();
+    });
+    on('set-scan', 'click', () => {
+      this.custom.scan = !this.custom.scan;
+      this.applySettings();
+    });
+    on('set-chroma', 'input', () => {
+      const v = Number((el<HTMLInputElement>('set-chroma') as HTMLInputElement | null)?.value ?? 100);
+      this.custom.chroma = Math.max(0, Math.min(1.6, v / 100));
+      this.applySettings();
+    });
+    on('set-fog', 'input', () => {
+      const v = Number((el<HTMLInputElement>('set-fog') as HTMLInputElement | null)?.value ?? 100);
+      this.custom.fog = Math.max(0, Math.min(1.5, v / 100));
+      this.applySettings();
+    });
     on('btn-settings-reset', 'click', () => {
       this.custom = defaultSettings();
       this.dynScale = 1;
       this.applySettings();
       this.audio.ui();
     });
+    for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-preset]')) {
+      btn.addEventListener('click', () => {
+        this.audio.ui();
+        this.applyPreset(btn.dataset.preset ?? '');
+        btn.blur();
+      });
+    }
     this.syncSettingsUI();
   }
 
@@ -819,6 +852,63 @@ export class Game {
     set('set-grain-out', 'textContent', `${Math.round(c.grain * 100)}%`);
     set('set-sens', 'value', String(Math.round(c.sensitivity * 100)));
     set('set-sens-out', 'textContent', `${Math.round(c.sensitivity * 100)}%`);
+    toggle('set-reflections', c.reflections, c.reflections ? 'ON' : 'OFF');
+    toggle('set-weather', c.weather, c.weather ? 'ON' : 'OFF');
+    toggle('set-scan', c.scan, c.scan ? 'ON' : 'OFF');
+    set('set-chroma', 'value', String(Math.round(c.chroma * 100)));
+    set('set-chroma-out', 'textContent', `${Math.round(c.chroma * 100)}%`);
+    set('set-fog', 'value', String(Math.round(c.fog * 100)));
+    set('set-fog-out', 'textContent', `${Math.round(c.fog * 100)}%`);
+    const preset = this.currentPreset();
+    for (const btn of document.querySelectorAll<HTMLElement>('[data-preset]')) {
+      btn.classList.toggle('active', preset !== '' && btn.dataset.preset === preset);
+    }
+    // A custom look that matches no preset leaves the tiles unlit.
+    const note = document.getElementById('settings-state');
+    if (note) note.textContent = preset === 'ultra' ? 'ULTRA NIGHT' : preset ? QUALITY_PROFILES[p.id].label : 'CUSTOM';
+  }
+
+  /** Signature of the ULTRA NIGHT preset: CINEMATIC plus heavier shadows, scale, bloom, chroma, fog and grain. */
+  private isUltra(): boolean {
+    const c = this.custom;
+    const d = defaultSettings();
+    return (
+      this.quality === 'cinematic' &&
+      c.shadow && c.shadowSize === 4096 && c.renderScale === 1.25 && c.bloom === 1.12 && c.chroma === 1.2 &&
+      c.fog === 1.25 && c.grain === 0.85 && c.reflections && c.weather && c.scan && c.adaptive &&
+      c.ink === null && c.fov === d.fov && c.sensitivity === 1
+    );
+  }
+
+  /** Which preset tile, if any, the current look matches. */
+  private currentPreset(): string {
+    if (this.isUltra()) return 'ultra';
+    const c = this.custom;
+    const d = defaultSettings();
+    const plain =
+      c.shadow === d.shadow && c.shadowSize === d.shadowSize && c.ink === d.ink && c.bloom === d.bloom &&
+      c.renderScale === d.renderScale && c.fov === d.fov && c.grain === d.grain && c.adaptive === d.adaptive &&
+      c.sensitivity === d.sensitivity && c.reflections === d.reflections && c.weather === d.weather &&
+      c.chroma === d.chroma && c.fog === d.fog && c.scan === d.scan;
+    return plain ? this.quality : '';
+  }
+
+  /** Preset tiles: LOW / BALANCED / CINEMATIC every control to its tier default; ULTRA NIGHT goes further. */
+  private applyPreset(id: string): void {
+    const ultra = id === 'ultra';
+    const tier: QualityLevel = ultra ? 'cinematic' : isQuality(id) ? id : 'balanced';
+    this.custom = defaultSettings();
+    if (ultra) {
+      this.custom.shadowSize = 4096;
+      this.custom.renderScale = 1.25;
+      this.custom.bloom = 1.12;
+      this.custom.chroma = 1.2;
+      this.custom.fog = 1.25;
+      this.custom.grain = 0.85;
+    }
+    this.dynScale = 1;
+    this.setQuality(tier);
+    saveSettings(this.custom);
   }
 
   private bindInput(): void {
@@ -1022,9 +1112,9 @@ export class Game {
     this.bloom.threshold = p.bloomThreshold;
     const u = this.grade.uniforms;
     u.uInk.value = this.autoDegraded ? 0 : this.custom.ink ?? p.ink;
-    u.uChroma.value = p.chroma;
+    u.uChroma.value = p.chroma * this.custom.chroma;
     u.uGrain.value = p.grain * this.custom.grain;
-    u.uScan.value = p.scanline;
+    u.uScan.value = this.custom.scan ? p.scanline : 0;
     u.uTexel.value.set(1 / Math.max(1, window.innerWidth * this.pr), 1 / Math.max(1, window.innerHeight * this.pr));
   }
 
@@ -1048,6 +1138,8 @@ export class Game {
       beams: p.beams && !d,
       dust: p.dust && !d,
       decor: p.decor && !d,
+      reflections: p.reflections && this.custom.reflections && !d,
+      weather: p.weather && this.custom.weather && !d,
     });
   }
 
@@ -1083,6 +1175,7 @@ export class Game {
     // Scene response
     this.scene.environmentIntensity = p.envIntensity;
     this.renderer.toneMappingExposure = p.exposure;
+    this.world.setFogScale(this.custom.fog);
 
     // Post chain (rebuilt only when the MSAA count changes)
     if (this.composerMsaa !== p.msaa || !this.composer) this.buildComposer(p.msaa);
@@ -1313,6 +1406,7 @@ export class Game {
     const dt = Math.min(rawDt, 0.05);
     this.lastT = now;
     this.time += dt;
+    this.world.weatherFocus.copy(this.camera.position);
 
     if (this.mode === 'title') {
       this.updateTitleCamera();

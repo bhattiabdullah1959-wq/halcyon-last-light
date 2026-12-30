@@ -74,6 +74,11 @@ const state = () =>
       lightsTotal: w.pointLights.length,
       dustOn: w.dust.filter((d) => d.points.visible).length,
       dustTotal: w.dust.length,
+      reflFlag: !!(w.quality && w.quality.reflections),
+      weatherFlag: !!(w.quality && w.quality.weather),
+      reflOn: w.reflectors.filter((r) => r.mesh.visible).map((r) => r.zone),
+      rainOn: w.rain ? w.rain.visible : false,
+      embersOn: w.embers ? w.embers.visible : false,
       env: g.scene.environmentIntensity,
       exposure: g.renderer.toneMappingExposure,
       adaptive: g.adaptive,
@@ -135,6 +140,7 @@ try {
   // Key lights: 2 cyan cryo fills, orchard main, heart light, core entrance.
   ok('low: accent lights off, key lights on', s.lightsOn === 5 && s.lightsTotal === 10, { on: s.lightsOn, total: s.lightsTotal });
   ok('low: dust hidden', s.dustOn === 0 && s.dustTotal > 0, { on: s.dustOn, total: s.dustTotal });
+  ok('low: wet-floor pass and weather are off', s.reflFlag === false && s.weatherFlag === false && s.reflOn.length === 0 && s.rainOn === false && s.embersOn === false, { refl: s.reflFlag, weather: s.weatherFlag });
   ok('low: render scale 0.7 at dpr 1', Math.abs(s.pr - 0.7) < 0.02 && Math.abs(s.canvasW - 1280 * 0.7) <= 2, { pr: s.pr, w: s.canvasW, h: s.canvasH });
   ok('low: hero spotlight parked in Cryo', Math.abs(s.heroPos[1] - 9.0) < 0.05 && Math.abs(s.heroPos[2] + 0.4) < 0.05, s.heroPos);
   const lowInfo = await frameInfo();
@@ -162,6 +168,7 @@ try {
     total: s.lightsTotal,
   });
   ok('balanced: render scale 1.0 at dpr 1', Math.abs(s.pr - 1) < 0.02 && Math.abs(s.canvasW - 1280) <= 2, { pr: s.pr, w: s.canvasW });
+  ok('balanced: weather on, wet-floor pass off', s.weatherFlag === true && s.reflFlag === false && s.reflOn.length === 0, { weather: s.weatherFlag, refl: s.reflOn });
   await shot('02-title-balanced');
 
   // ---------------------------------------------------------------- cinematic
@@ -182,6 +189,7 @@ try {
     on: s.lightsOn,
   });
   ok('cinematic: render scale 1.0 and saved', Math.abs(s.pr - 1) < 0.02 && s.saved === 'cinematic' && s.active[0] === 'cinematic', { pr: s.pr, saved: s.saved });
+  ok('cinematic: wet-floor pass and weather on, only the Cryo reflector drawn on the title screen', s.reflFlag === true && s.weatherFlag === true && s.reflOn.join() === '0' && s.rainOn === false && s.embersOn === false, { refl: s.reflOn, weather: s.weatherFlag });
   const cineInfo = await frameInfo();
   console.log('render work (2 frames):', JSON.stringify({ low: lowInfo, cinematic: cineInfo }));
   ok('cinematic: more triangles submitted than low (shadow passes + decor)', cineInfo.tris > lowInfo.tris * 1.15, { low: lowInfo.tris, cinematic: cineInfo.tris });
@@ -227,7 +235,7 @@ try {
     g.playerPos.set(0, 0, -21.6);
     g.playerY = 0;
     g.yaw = 0.03;
-    g.pitch = 0.08;
+    g.pitch = -0.08;
     g.hp = 100;
     g.clearCombat();
     g.startOrchardWave(false);
@@ -239,6 +247,7 @@ try {
   await shot('07-orchard-cinematic');
   s = await state();
   ok('hero shadow spotlight moved to the Orchard', Math.abs(s.heroPos[1] - 9.55) < 0.05 && Math.abs(s.heroPos[2] + 29.2) < 0.05, s.heroPos);
+  ok('orchard: rain falls and only the zone-1 reflector is drawn', s.rainOn === true && s.reflOn.join() === '1' && s.embersOn === false, { rain: s.rainOn, refl: s.reflOn });
 
   // Core
   await page.evaluate(() => {
@@ -261,6 +270,7 @@ try {
   await shot('08-core-cinematic');
   s = await state();
   ok('hero shadow spotlight moved to the Core', Math.abs(s.heroPos[2] + 62.4) < 0.05 && s.heroSize === 2048, s.heroPos);
+  ok('core: embers rise and only the zone-2 reflector is drawn', s.embersOn === true && s.reflOn.join() === '2' && s.rainOn === false, { embers: s.embersOn, refl: s.reflOn });
   await page.evaluate(() => window.__halcyon.setQuality('low', false));
   await frames(2);
   await sleep(300);
@@ -434,9 +444,105 @@ try {
   }));
   ok(
     'settings: RESET restores tier defaults and the panel shows them',
-    cs.c.fov === 74 && cs.c.shadowSize === 0 && cs.c.renderScale === 1 && cs.c.bloom === 1 && cs.c.grain === 1 && cs.c.ink === null && cs.c.adaptive === true && cs.c.shadow === true && Math.abs(cs.ink - 0.45) < 1e-6 && resetOut.ink === 'AUTO (45%)' && resetOut.size === '0' && resetOut.shadow === 'ON' && resetOut.dyn === 'ON' && resetOut.fov === '74°',
+    cs.c.fov === 74 && cs.c.shadowSize === 0 && cs.c.renderScale === 1 && cs.c.bloom === 1 && cs.c.grain === 1 && cs.c.ink === null && cs.c.adaptive === true && cs.c.shadow === true && cs.c.reflections === true && cs.c.weather === true && cs.c.chroma === 1 && cs.c.fog === 1 && cs.c.scan === true && Math.abs(cs.ink - 0.45) < 1e-6 && resetOut.ink === 'AUTO (45%)' && resetOut.size === '0' && resetOut.shadow === 'ON' && resetOut.dyn === 'ON' && resetOut.fov === '74°',
     { c: cs.c, resetOut },
   );
+
+  // ---------------------------------------------------------------- cyberpunk presets and look controls
+  const look = () =>
+    page.evaluate(() => {
+      const g = window.__halcyon;
+      const w = g.world;
+      return {
+        q: g.quality,
+        state: document.getElementById('settings-state').textContent,
+        presets: [...document.querySelectorAll('[data-preset].active')].map((b) => b.dataset.preset),
+        c: JSON.parse(JSON.stringify(g.custom)),
+        saved: JSON.parse(localStorage.getItem('halcyon-settings-v1') || 'null'),
+        qSaved: localStorage.getItem('halcyon-quality-v1'),
+        pr: +g.pr.toFixed(3),
+        w: g.renderer.domElement.width,
+        suitSize: g.suitLight.shadow.mapSize.x,
+        reflFlag: !!(w.quality && w.quality.reflections),
+        weatherFlag: !!(w.quality && w.quality.weather),
+        reflOn: w.reflectors.filter((r) => r.mesh.visible).length,
+        chroma: +g.grade.uniforms.uChroma.value.toFixed(3),
+        scan: +g.grade.uniforms.uScan.value.toFixed(4),
+        ink: +g.grade.uniforms.uInk.value.toFixed(3),
+        bloom: +g.bloom.strength.toFixed(3),
+        fogScale: w.fogScale,
+      };
+    });
+  const text = (id) => page.evaluate((i) => document.getElementById(i).textContent, id);
+
+  await page.evaluate(() => document.querySelector('[data-preset="cinematic"]').click());
+  await frames(3);
+  await sleep(300);
+  let lk = await look();
+  ok(
+    'preset: CINEMATIC tile sets the cinematic tier, lights the tile and turns the wet floor on',
+    lk.q === 'cinematic' && lk.presets.join() === 'cinematic' && lk.state === 'CINEMATIC' && lk.reflFlag === true && lk.weatherFlag === true && lk.reflOn === 1 && lk.qSaved === 'cinematic' && lk.saved !== null && lk.c.fov === 74 && lk.suitSize === 2048,
+    { q: lk.q, state: lk.state, refl: lk.reflOn, c: lk.c },
+  );
+
+  const wetCalls = await frameInfo();
+  await knob('set-reflections');
+  await frames(2);
+  lk = await look();
+  const dryCalls = await frameInfo();
+  ok(
+    'settings: WET REFLECTIONS off hides the mirror pass (fewer draw calls), clears the flag and saves',
+    lk.c.reflections === false && lk.saved.reflections === false && lk.reflFlag === false && lk.reflOn === 0 && (await text('set-reflections')) === 'OFF' && wetCalls.calls > dryCalls.calls * 1.05,
+    { wet: wetCalls.calls, dry: dryCalls.calls, refl: lk.reflOn },
+  );
+  await knob('set-reflections');
+  await frames(1);
+
+  await knob('set-weather');
+  await frames(1);
+  lk = await look();
+  ok('settings: RAIN & EMBERS off clears the weather flag and saves', lk.c.weather === false && lk.weatherFlag === false && lk.saved.weather === false && (await text('set-weather')) === 'OFF', { weather: lk.weatherFlag });
+  await knob('set-weather');
+  await frames(1);
+
+  await setRange('set-chroma', 150);
+  await setRange('set-fog', 140);
+  await frames(2);
+  await sleep(500);
+  lk = await look();
+  ok(
+    'settings: chromatic aberration 150% and fog 140% scale the lens and the fog and save',
+    Math.abs(lk.chroma - 1.5) < 0.01 && lk.c.chroma === 1.5 && Math.abs(lk.fogScale - 1.4) < 0.001 && lk.c.fog === 1.4 && lk.saved.chroma === 1.5 && lk.saved.fog === 1.4,
+    { chroma: lk.chroma, fog: lk.fogScale },
+  );
+
+  await knob('set-scan');
+  await frames(1);
+  lk = await look();
+  ok('settings: SCANLINES off zeroes the scanline overlay and saves', lk.scan === 0 && lk.c.scan === false && lk.saved.scan === false && (await text('set-scan')) === 'OFF', { scan: lk.scan });
+  await knob('set-scan');
+  await frames(1);
+
+  await page.evaluate(() => document.querySelector('[data-preset="ultra"]').click());
+  await frames(3);
+  await sleep(400);
+  lk = await look();
+  ok(
+    'preset: ULTRA NIGHT = cinematic + 4096 shadows + 125% scale + heavier bloom, chroma, fog, grain',
+    lk.state === 'ULTRA NIGHT' && lk.presets.join() === 'ultra' && lk.q === 'cinematic' && lk.suitSize === 4096 && Math.abs(lk.pr - 1.25) < 0.02 && Math.abs(lk.w - 1600) <= 3 && Math.abs(lk.bloom - 0.62 * 1.12) < 0.01 && Math.abs(lk.chroma - 1.2) < 0.001 && lk.fogScale === 1.25 && lk.c.grain === 0.85 && lk.reflOn === 1 && lk.c.reflections === true && lk.c.weather === true && lk.saved.shadowSize === 4096 && lk.saved.renderScale === 1.25,
+    { state: lk.state, pr: lk.pr, w: lk.w, bloom: lk.bloom, chroma: lk.chroma, fog: lk.fogScale, grain: lk.c.grain },
+  );
+
+  await page.evaluate(() => document.querySelector('[data-preset="low"]').click());
+  await frames(2);
+  await sleep(300);
+  lk = await look();
+  ok(
+    'preset: LOW tile sets the low tier, clears custom overrides and turns mirrors and weather off',
+    lk.q === 'low' && lk.presets.join() === 'low' && lk.state === 'LOW' && lk.suitSize === 512 && lk.reflFlag === false && lk.weatherFlag === false && lk.reflOn === 0 && lk.c.shadowSize === 0 && lk.c.renderScale === 1 && lk.saved.shadowSize === 0 && lk.qSaved === 'low',
+    { q: lk.q, state: lk.state, refl: lk.reflOn, weather: lk.weatherFlag, c: lk.c },
+  );
+
   await page.keyboard.press('Escape');
   await frames(1);
   const closed = await page.evaluate(() => ({ open: window.__halcyon.settingsOpen, hidden: document.getElementById('settings-panel').classList.contains('hidden'), mode: window.__halcyon.mode }));

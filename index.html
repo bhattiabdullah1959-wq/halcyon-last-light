@@ -155,30 +155,62 @@
           </div>
           <p class="howto-note">If the mouse is not captured, click the game once. You can also hold the left button and drag to look. Orange diamonds mark your objective. Shoot the glowing cores. Read every data shard you find.</p>
           <p class="howto-note">THE LONG NIGHT is a repeatable descent. Pick an Echo, clear three sectors of waves, take a boon after each sector, then kill the Cantor. Death ends the descent, but you keep the cores you earned. Spend cores in the relay on permanent upgrades and unlock harder Echoes for bigger rewards.</p>
-          <p class="howto-note">GRAPHICS has three tiers. LOW turns off shadow maps, ink lines and extra decor, uses fewer lights and a lower render scale for built-in graphics and software rendering. BALANCED keeps cast shadows and light ink lines at half shadow detail. CINEMATIC adds full soft shadows, stronger ink lines, neon decor and 4x smoothing. The game picks a tier for your hardware on first launch and saves your choice. If frames run slow, the internal resolution drops on its own.</p>
-          <p class="howto-note">SETTINGS opens the fine controls: cast shadows on or off, shadow detail from 512 to 4096 px, ink line strength, bloom, render scale, field of view, film grain, dynamic resolution and mouse sensitivity. Every change applies at once and is saved on this device. RESET puts them back to the tier defaults.</p>
+          <p class="howto-note">GRAPHICS has three tiers. LOW turns off shadow maps, ink lines, weather and extra decor, uses fewer lights and a lower render scale for built-in graphics and software rendering. BALANCED keeps cast shadows, light ink lines, decor and weather at half shadow detail. CINEMATIC adds full soft shadows, stronger ink lines, neon decor, a real wet-floor reflection pass with rain and embers, and 4x smoothing. The game picks a tier for your hardware on first launch and saves your choice. If frames run slow, the internal resolution drops on its own.</p>
+          <p class="howto-note">SETTINGS opens the visual config. Four preset tiles set everything at once: LOW, BALANCED, CINEMATIC and ULTRA NIGHT (4096 px shadows, 125% render scale, heavier bloom, rain and haze). Below them you tune one control at a time: cast shadows, shadow detail, wet-floor reflections, rain and embers, fog density, bloom, ink lines, chromatic aberration, film grain, scanlines, render scale, field of view, dynamic resolution and mouse sensitivity. Every change applies at once and is saved on this device. RESET puts them back to the tier defaults.</p>
         </div>
       </div>
 
       <!-- ============================== SETTINGS ============================== -->
-      <div id="settings-panel" class="howto-panel settings-panel hidden" role="dialog" aria-modal="true" aria-label="Settings">
+      <div id="settings-panel" class="howto-panel settings-panel hidden" role="dialog" aria-modal="true" aria-label="Visual config">
         <div class="howto-inner settings-inner">
-          <div class="howto-head"><span>SETTINGS <i>//</i> GRAPHICS &amp; CONTROLS</span><button id="btn-settings-close" class="howto-close" type="button">CLOSE <span>[ESC]</span></button></div>
-          <p class="settings-lede">The graphics tier sets the base look. These controls fine-tune it. Changes apply at once and are saved on this device.</p>
-          <div class="settings-grid">
-            <div class="set-row"><span class="set-name">CAST SHADOWS</span><button id="set-shadows" class="set-toggle" type="button">ON</button></div>
-            <div class="set-row"><span class="set-name">SHADOW DETAIL</span><select id="set-shadow-size" class="set-select" aria-label="Shadow detail"><option value="0">TIER DEFAULT</option><option value="512">512 PX — FAST</option><option value="1024">1024 PX — MEDIUM</option><option value="2048">2048 PX — HIGH</option><option value="4096">4096 PX — ULTRA</option></select></div>
-            <div class="set-row"><span class="set-name">INK LINES</span><input id="set-ink" class="set-range" type="range" min="0" max="100" step="5" value="90" aria-label="Ink lines" /><output id="set-ink-out" class="set-out">AUTO</output></div>
-            <div class="set-row"><span class="set-name">BLOOM</span><input id="set-bloom" class="set-range" type="range" min="0" max="160" step="5" value="100" aria-label="Bloom" /><output id="set-bloom-out" class="set-out">100%</output></div>
-            <div class="set-row"><span class="set-name">RENDER SCALE</span><input id="set-scale" class="set-range" type="range" min="50" max="150" step="5" value="100" aria-label="Render scale" /><output id="set-scale-out" class="set-out">100%</output></div>
-            <div class="set-row"><span class="set-name">FIELD OF VIEW</span><input id="set-fov" class="set-range" type="range" min="65" max="100" step="1" value="74" aria-label="Field of view" /><output id="set-fov-out" class="set-out">74°</output></div>
-            <div class="set-row"><span class="set-name">FILM GRAIN</span><input id="set-grain" class="set-range" type="range" min="0" max="150" step="5" value="100" aria-label="Film grain" /><output id="set-grain-out" class="set-out">100%</output></div>
-            <div class="set-row"><span class="set-name">DYNAMIC RESOLUTION</span><button id="set-dyn" class="set-toggle" type="button">ON</button></div>
-            <div class="set-row"><span class="set-name">MOUSE SENSITIVITY</span><input id="set-sens" class="set-range" type="range" min="40" max="200" step="5" value="100" aria-label="Mouse sensitivity" /><output id="set-sens-out" class="set-out">100%</output></div>
+          <div class="howto-head"><span>VISUAL CONFIG <i>//</i> ORISON DECK 09</span><button id="btn-settings-close" class="howto-close" type="button">CLOSE <span>[ESC]</span></button></div>
+          <div class="settings-lede-row">
+            <p class="settings-lede">Start from a preset, then tune any control. Changes apply at once and stay on this device.</p>
+            <div class="settings-state-wrap"><span>LOOK</span><b id="settings-state">BALANCED</b></div>
           </div>
+
+          <div class="preset-row" role="group" aria-label="Graphics preset">
+            <button type="button" class="preset" data-preset="low"><b>LOW</b><span>No shadows, ink or weather. Dry floor. Built-in graphics.</span></button>
+            <button type="button" class="preset" data-preset="balanced"><b>BALANCED</b><span>Shadows, ink, dust and weather. No wet floor.</span></button>
+            <button type="button" class="preset" data-preset="cinematic"><b>CINEMATIC</b><span>Soft shadows, neon wet floor, rain and embers.</span></button>
+            <button type="button" class="preset" data-preset="ultra"><b>ULTRA NIGHT</b><span>4096 shadows, 125% scale, heavier rain and haze.</span></button>
+          </div>
+
+          <div class="set-group">
+            <div class="set-head"><span>01</span>LIGHT &amp; FLOOR</div>
+            <div class="settings-grid">
+              <div class="set-row"><span class="set-name">CAST SHADOWS</span><button id="set-shadows" class="set-toggle" type="button">ON</button></div>
+              <div class="set-row"><span class="set-name">SHADOW DETAIL</span><select id="set-shadow-size" class="set-select" aria-label="Shadow detail"><option value="0">TIER DEFAULT</option><option value="512">512 PX — FAST</option><option value="1024">1024 PX — MEDIUM</option><option value="2048">2048 PX — HIGH</option><option value="4096">4096 PX — ULTRA</option></select></div>
+              <div class="set-row"><span class="set-name">WET REFLECTIONS</span><button id="set-reflections" class="set-toggle" type="button">ON</button></div>
+              <div class="set-row"><span class="set-name">RAIN &amp; EMBERS</span><button id="set-weather" class="set-toggle" type="button">ON</button></div>
+              <div class="set-row"><span class="set-name">FOG DENSITY</span><input id="set-fog" class="set-range" type="range" min="0" max="150" step="5" value="100" aria-label="Fog density" /><output id="set-fog-out" class="set-out">100%</output></div>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="set-head"><span>02</span>LENS &amp; FINISH</div>
+            <div class="settings-grid">
+              <div class="set-row"><span class="set-name">BLOOM</span><input id="set-bloom" class="set-range" type="range" min="0" max="160" step="5" value="100" aria-label="Bloom" /><output id="set-bloom-out" class="set-out">100%</output></div>
+              <div class="set-row"><span class="set-name">INK LINES</span><input id="set-ink" class="set-range" type="range" min="0" max="100" step="5" value="90" aria-label="Ink lines" /><output id="set-ink-out" class="set-out">AUTO</output></div>
+              <div class="set-row"><span class="set-name">CHROMATIC ABERRATION</span><input id="set-chroma" class="set-range" type="range" min="0" max="160" step="5" value="100" aria-label="Chromatic aberration" /><output id="set-chroma-out" class="set-out">100%</output></div>
+              <div class="set-row"><span class="set-name">FILM GRAIN</span><input id="set-grain" class="set-range" type="range" min="0" max="150" step="5" value="100" aria-label="Film grain" /><output id="set-grain-out" class="set-out">100%</output></div>
+              <div class="set-row"><span class="set-name">SCANLINES</span><button id="set-scan" class="set-toggle" type="button">ON</button></div>
+            </div>
+          </div>
+
+          <div class="set-group">
+            <div class="set-head"><span>03</span>DISPLAY &amp; INPUT</div>
+            <div class="settings-grid">
+              <div class="set-row"><span class="set-name">RENDER SCALE</span><input id="set-scale" class="set-range" type="range" min="50" max="150" step="5" value="100" aria-label="Render scale" /><output id="set-scale-out" class="set-out">100%</output></div>
+              <div class="set-row"><span class="set-name">FIELD OF VIEW</span><input id="set-fov" class="set-range" type="range" min="65" max="100" step="1" value="74" aria-label="Field of view" /><output id="set-fov-out" class="set-out">74°</output></div>
+              <div class="set-row"><span class="set-name">DYNAMIC RESOLUTION</span><button id="set-dyn" class="set-toggle" type="button">ON</button></div>
+              <div class="set-row"><span class="set-name">MOUSE SENSITIVITY</span><input id="set-sens" class="set-range" type="range" min="40" max="200" step="5" value="100" aria-label="Mouse sensitivity" /><output id="set-sens-out" class="set-out">100%</output></div>
+            </div>
+          </div>
+
           <div class="settings-foot">
             <button id="btn-settings-reset" class="quiet-btn" type="button">RESET TO TIER DEFAULTS</button>
-            <span class="settings-hint">Cast shadows need BALANCED or CINEMATIC. LOW turns shadows, ink lines and decor off. ULTRA shadows and 150% render scale are for fast graphics cards.</span>
+            <span class="settings-hint">Shadows need BALANCED or CINEMATIC. Wet reflections need CINEMATIC. Rain and embers need BALANCED or CINEMATIC. ULTRA shadows and 150% render scale are for fast graphics cards.</span>
           </div>
         </div>
       </div>
