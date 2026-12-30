@@ -162,13 +162,35 @@ const rules = await ev(async () => {
   const buy1 = m.purchaseUpgrade(buyMeta, 'plating');
   const buy2 = m.purchaseUpgrade(buyMeta, 'plating');
   const achMeta = m.defaultMeta();
-  achMeta.wins = 100;
-  achMeta.totalKills = 10000;
-  achMeta.bossKills = 100;
-  achMeta.bestEcho = 10;
+  achMeta.wins = 250;
+  achMeta.totalKills = 25000;
+  achMeta.bossKills = 250;
+  achMeta.bestEcho = 20;
+  achMeta.endlessBest = 1;
   for (const u of m.UPGRADES) achMeta.upgrades[u.id] = u.max;
   const firstUnlock = m.grantAchievements(achMeta).map((a) => a.id).sort();
   const secondUnlock = m.grantAchievements(achMeta).length;
+  const deepMeta = m.defaultMeta();
+  for (const u of m.UPGRADES) deepMeta.upgrades[u.id] = u.max;
+  const deep = m.computeRunMods(deepMeta, ['crit', 'crit', 'regen', 'regen', 'slayer', 'slayer'], 1, ['titan', 'dark', 'blitz']);
+  const e15 = m.echoScaling(15);
+  const e21 = m.echoScaling(21);
+  const unfMeta = m.defaultMeta();
+  unfMeta.bestEcho = 20;
+  unfMeta.unlockedEcho = 20;
+  const endlessInfo = {
+    lockedBefore: m.endlessUnlocked(m.defaultMeta()),
+    unlocked: m.endlessUnlocked(unfMeta),
+    next: m.endlessNext(unfMeta),
+    clampedFar: m.clampRelayEcho(unfMeta, 99),
+    clampedNamed: m.clampRelayEcho(m.defaultMeta(), 7),
+    roman20: m.romanEcho(20),
+    roman21: m.romanEcho(21),
+    name21: m.echoName(21),
+    name20: m.echoName(20),
+    saved: m.sanitizeMeta({ endlessBest: 4 }).endlessBest,
+  };
+  const levels = m.UPGRADES.reduce((s, u) => s + u.max, 0);
   const conds = m.rollConditions(2);
   const boons = m.rollBoons(3);
   const costs = m.UPGRADES.reduce((s, u) => s + u.costs.reduce((a, b) => a + b, 0), 0);
@@ -192,18 +214,41 @@ const rules = await ev(async () => {
     condsOk: conds.length === 2 && conds[0] !== conds[1] && conds.every((c) => m.CONDITIONS.some((d) => d.id === c)),
     boonsOk: boons.length === 3 && new Set(boons).size === 3,
     costs,
+    levels,
     upgradeCount: m.UPGRADES.length,
     achievementCount: m.ACHIEVEMENTS.length,
+    deep: { crit: deep.critChance, regen: deep.regen, heavy: deep.heavyMul, dark: deep.dark, armor: deep.dmgTakenMul, leech: deep.leech, hpMul: deep.enemyHpMul, speed: deep.enemySpeedMul },
+    e15,
+    e21,
+    endlessInfo,
+    condCount: m.CONDITIONS.length,
+    boonCount: m.BOONS.length,
   };
 });
 ok('rules: glass + boons combine (dmg 1.25*1.15, taken 1.25*0.88)', Math.abs(rules.glassDmg - 1.4375) < 1e-9 && Math.abs(rules.glassTaken - 1.1) < 1e-9 && rules.glassHp === 20 && rules.glassLeech === 3, rules);
 ok('rules: echo X scaling (hp x2.98, dmg x2.08, cores x3.7, +4 extra, 3 waves)', rules.e10.hp === 2.98 && Math.abs(rules.e10.dmg - 2.08) < 1e-9 && Math.abs(rules.e10.cores - 3.7) < 1e-9 && rules.e10.extra === 4 && rules.e10.waves === 3, rules.e10);
 ok('rules: reward base 10, prospector +20% -> 12, win run with 2 conditions pays more', rules.noCores === 10 && rules.withProspector === 12 && rules.win1 > 150, { base: rules.noCores, prospector: rules.withProspector, win: rules.win1 });
-ok('rules: sanitizeMeta clamps bad saves', rules.bad.cores === 0 && rules.bad.unlockedEcho === 10 && rules.bad.plating === 5 && rules.bad.ach.join() === 'first_win' && rules.bad.wins === 0, rules.bad);
+ok('rules: sanitizeMeta clamps bad saves', rules.bad.cores === 0 && rules.bad.unlockedEcho === 20 && rules.bad.plating === 5 && rules.bad.ach.join() === 'first_win' && rules.bad.wins === 0, rules.bad);
 ok('rules: purchaseUpgrade takes cores and stops when short', rules.buy1 === true && rules.buy2 === false && rules.buyCores === 0 && rules.buyLvl === 1, { buyCores: rules.buyCores, buyLvl: rules.buyLvl });
-ok('rules: all 13 milestones unlock once and pay cores', rules.firstUnlockCount === 13 && rules.secondUnlock === 0 && rules.firstUnlock.includes('wins_100') && rules.firstUnlock.includes('echo_10') && rules.firstUnlock.includes('relay_master'), rules.firstUnlock);
+ok(
+  'rules: all 19 milestones unlock once and pay cores',
+  rules.firstUnlockCount === 19 && rules.secondUnlock === 0 && rules.firstUnlock.includes('wins_100') && rules.firstUnlock.includes('echo_10') && rules.firstUnlock.includes('echo_20') && rules.firstUnlock.includes('endless') && rules.firstUnlock.includes('wins_250') && rules.firstUnlock.includes('kills_25000') && rules.firstUnlock.includes('boss_250') && rules.firstUnlock.includes('relay_master'),
+  rules.firstUnlock,
+);
 ok('rules: condition and boon rolls are distinct', rules.condsOk && rules.boonsOk);
-ok('rules: 8 upgrade tracks, 35 levels, 6140 cores to max', rules.upgradeCount === 8 && rules.costs === 6140 && rules.achievementCount === 13, { costs: rules.costs });
+ok('rules: 12 upgrade tracks, 51 levels, 8990 cores to max, 19 milestones, 10 conditions, 13 boons', rules.upgradeCount === 12 && rules.levels === 51 && rules.costs === 8990 && rules.achievementCount === 19 && rules.condCount === 10 && rules.boonCount === 13, { costs: rules.costs, levels: rules.levels });
+ok(
+  'rules: new upgrades and boons combine (crit, regen, siphon, armor, slayer + titan/dark/blitz)',
+  Math.abs(rules.deep.crit - 0.32) < 1e-9 && Math.abs(rules.deep.regen - 2) < 1e-9 && Math.abs(rules.deep.heavy - 1.96) < 1e-9 && rules.deep.dark === true && Math.abs(rules.deep.armor - 0.88) < 1e-9 && Math.abs(rules.deep.leech - 4) < 1e-9 && Math.abs(rules.deep.hpMul - 0.9) < 1e-9 && Math.abs(rules.deep.speed - 1.4) < 1e-9,
+  rules.deep,
+);
+ok('rules: Echo XV adds a fourth wave, Echo X stays at three waves', rules.e15.waves === 4 && rules.e10.waves === 3, { e15: rules.e15, e10: rules.e10 });
+ok('rules: Endless scales without a cap (echo 21: hp x5.4, cores x7, 4 waves, +8 hostiles)', Math.abs(rules.e21.hp - 5.4) < 1e-9 && Math.abs(rules.e21.cores - 7) < 1e-9 && rules.e21.waves === 4 && rules.e21.extra === 8, rules.e21);
+ok(
+  'rules: Endless Night opens after Echo XX, clamps selection, uses depth names, saves depth',
+  rules.endlessInfo.lockedBefore === false && rules.endlessInfo.unlocked === true && rules.endlessInfo.next === 21 && rules.endlessInfo.clampedFar === 21 && rules.endlessInfo.clampedNamed === 1 && rules.endlessInfo.roman20 === 'XX' && rules.endlessInfo.roman21 === '∞1' && rules.endlessInfo.name21 === 'ENDLESS ∞1' && rules.endlessInfo.name20 === 'LAST LIGHT' && rules.endlessInfo.saved === 4,
+  rules.endlessInfo,
+);
 
 // ---------------------------------------------------------------- title + relay
 let s = await lnState();
@@ -224,7 +269,7 @@ const relayDom = await ev(() => ({
   firstBuyDisabled: document.querySelector('#relay-upgrades .upgrade-buy').disabled,
   lede: document.getElementById('relay-lede').textContent,
 }));
-ok('relay: opens from title with 10 echoes (1 unlocked), 8 upgrades, 13 milestones, 2 conditions', s.mode === 'relay' && s.overlays.includes('screen-relay') && relayDom.echoBtns === 10 && relayDom.echoEnabled === 1 && relayDom.upgradeCards === 8 && relayDom.achCount === 13 && relayDom.achUnlocked === 0 && relayDom.stats === 8 && s.relayCondRows === 2 && relayDom.descend.includes('ECHO I') && relayDom.firstBuyDisabled === true, relayDom);
+ok('relay: opens from title with 20 echoes (1 unlocked, no Endless button yet), 12 upgrades, 19 milestones, 2 conditions', s.mode === 'relay' && s.overlays.includes('screen-relay') && relayDom.echoBtns === 20 && relayDom.echoEnabled === 1 && relayDom.upgradeCards === 12 && relayDom.achCount === 19 && relayDom.achUnlocked === 0 && relayDom.stats === 8 && s.relayCondRows === 2 && relayDom.descend.includes('ECHO I') && relayDom.firstBuyDisabled === true, relayDom);
 await shot('02-relay-fresh');
 
 // Locked echo cannot be selected by clicking
@@ -243,7 +288,7 @@ await jsClick('[data-upgrade="plating"]');
 await frames(1);
 s = await lnState();
 const savedAfterBuy = await ev(() => JSON.parse(localStorage.getItem('halcyon-long-night-v1')));
-ok('relay: buying REINFORCED PLATING I costs 60, saves to localStorage, updates summary', s.meta.upgrades.plating === 1 && s.meta.cores === 140 && savedAfterBuy.cores === 140 && savedAfterBuy.upgrades.plating === 1 && s.relayUpgradeSummary === '1 / 35 INSTALLED' && s.relayCores === '140', { cores: s.meta.cores, summary: s.relayUpgradeSummary });
+ok('relay: buying REINFORCED PLATING I costs 60, saves to localStorage, updates summary', s.meta.upgrades.plating === 1 && s.meta.cores === 140 && savedAfterBuy.cores === 140 && savedAfterBuy.upgrades.plating === 1 && s.relayUpgradeSummary === '1 / 51 INSTALLED' && s.relayCores === '140', { cores: s.meta.cores, summary: s.relayUpgradeSummary });
 
 // ---------------------------------------------------------------- run 1: Echo I full clear
 await jsClick('#btn-descend');
@@ -296,7 +341,7 @@ ok('boon: number key 2 picks the second offer, sector 3 advance', s.mode === 'pl
 const stand3 = await teleport(0, -52.5);
 await frames(3);
 s = await lnState();
-const bossHpExpected = Math.round(1350 * s.mods.enemyHpMul);
+const bossHpExpected = Math.round(1350 * s.mods.enemyHpMul * s.mods.heavyMul);
 ok('core: boss fight starts, Cantor spawned with scaled health, boss bar visible', stand3 && s.stage === 'lnBoss' && s.boss && s.boss.kind === 'cantor' && s.boss.maxHp === bossHpExpected && s.ln.sector === 3 && s.lnLine.includes('CANTOR') && (await ev(() => !document.getElementById('boss-bar').classList.contains('hidden'))), { boss: s.boss, expected: bossHpExpected });
 await shot('05-ln-cantor');
 const introDone = await waitFor(() => ev(() => window.__halcyon.boss && window.__halcyon.boss.state !== 'intro'), 90000, 'cantor intro');
@@ -357,7 +402,7 @@ await shot('07-relay-after-win');
 await jsClick('#btn-descend');
 await frames(3);
 s = await lnState();
-const expectHp2 = Math.round(70 * 1.22 * (s.ln.conditions.includes('hardened') ? 1.3 : 1));
+const expectHp2 = Math.round(70 * 1.22 * (s.ln.conditions.includes('hardened') ? 1.3 : 1) * (s.ln.conditions.includes('blitz') ? 0.9 : 1));
 const firstHusk = s.enemies.find((e) => e.kind === 'husk');
 ok('descent 2: Echo II runs with stronger enemies and 2 conditions', s.mode === 'playing' && s.ln.echo === 2 && s.lnLine.startsWith('DESCENT 2 · ECHO II · SECTOR 1/3') && firstHusk && firstHusk.maxHp === expectHp2 && Math.abs(s.mods.dmgTakenMul - 1.12 * (s.ln.conditions.includes('frenzy') ? 1.3 : 1) * (s.ln.conditions.includes('glass') ? 1.25 : 1)) < 1e-6, { conditions: s.ln.conditions, huskHp: firstHusk ? firstHusk.maxHp : null, expectHp2, dmgTaken: s.mods.dmgTakenMul });
 const coresBeforeDeath = s.meta.cores;
@@ -392,7 +437,7 @@ const persisted = await ev(() => ({
   lede: document.getElementById('relay-lede').textContent,
   meta: JSON.parse(JSON.stringify(window.__halcyon.meta)),
 }));
-ok('persistence: cores, upgrade level, Echo II, stats and milestones survive a reload', persisted.cores === String(coresSaved) && persisted.summary === '1 / 35 INSTALLED' && persisted.enabled === 2 && persisted.platingPipsOn && persisted.achUnlocked === 1 && persisted.meta.upgrades.plating === 1 && persisted.meta.runs === 2 && persisted.meta.wins === 1 && persisted.meta.deaths === 1 && persisted.stats.includes('2DESCENTS') && persisted.stats.includes('1CLEARS') && persisted.stats.includes('1DEATHS') && persisted.lede.includes('Descent 3'), persisted);
+ok('persistence: cores, upgrade level, Echo II, stats and milestones survive a reload', persisted.cores === String(coresSaved) && persisted.summary === '1 / 51 INSTALLED' && persisted.enabled === 2 && persisted.platingPipsOn && persisted.achUnlocked === 1 && persisted.meta.upgrades.plating === 1 && persisted.meta.runs === 2 && persisted.meta.wins === 1 && persisted.meta.deaths === 1 && persisted.stats.includes('2DESCENTS') && persisted.stats.includes('1CLEARS') && persisted.stats.includes('1DEATHS') && persisted.lede.includes('Descent 3'), persisted);
 await shot('09-relay-reloaded');
 await jsClick('#btn-relay-close');
 await frames(1);
@@ -450,6 +495,37 @@ ok('campaign: WAKE UP still starts the normal campaign untouched (stage relay, 1
 ok('campaign: opening the campaign does not change Long Night progress', camp.meta.runs === 3 && camp.meta.upgrades.plating === 1);
 await frames(2);
 await shot('10-campaign-still-works');
+
+// ---------------------------------------------------------------- endless relay UI (in-memory only)
+const endlessDom = await ev(() => {
+  const g = window.__halcyon;
+  g.meta.bestEcho = 20;
+  g.meta.unlockedEcho = 20;
+  g.meta.endlessBest = 0;
+  g.renderRelay();
+  const btns = [...document.querySelectorAll('#relay-echoes .echo-btn')];
+  const last = btns[btns.length - 1];
+  const out = {
+    count: btns.length,
+    lastEcho: last?.dataset.echo,
+    lastName: last?.querySelector('.echo-name')?.textContent,
+    lastNum: last?.querySelector('.echo-num')?.textContent,
+    lastDisabled: last?.disabled,
+    lastEndless: last?.classList.contains('endless'),
+    cleared: btns.filter((b) => b.classList.contains('cleared')).length,
+  };
+  g.relayEcho = g.clampEcho(99);
+  g.renderRelay();
+  out.selected = g.relayEcho;
+  out.detail = document.getElementById('relay-echo-detail').textContent;
+  out.activeEcho = document.querySelector('#relay-echoes .echo-btn.active')?.dataset.echo;
+  return out;
+});
+ok(
+  'endless: after Echo XX the relay adds a 21st button and ECHO ∞1 ENDLESS NIGHT can be selected',
+  endlessDom.count === 21 && endlessDom.lastEcho === '21' && endlessDom.lastName === 'ENDLESS ∞1' && endlessDom.lastNum === 'ECHO ∞1' && endlessDom.lastDisabled === false && endlessDom.lastEndless === true && endlessDom.cleared === 20 && endlessDom.selected === 21 && endlessDom.detail.includes('ENDLESS ∞1') && endlessDom.activeEcho === '21',
+  endlessDom,
+);
 
 // ---------------------------------------------------------------- summary
 console.log('\nPAGE ERRORS:', errors.length);

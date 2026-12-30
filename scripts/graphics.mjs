@@ -310,6 +310,139 @@ try {
   });
   ok('adaptive: g.adaptive = false freezes the scale', frozen.before === frozen.after && frozen.prSame, frozen);
 
+  // ---------------------------------------------------------------- custom settings panel
+  await page.evaluate(() => {
+    const g = window.__halcyon;
+    g.clearCombat();
+    g.stage = 'relay';
+    g.playerPos.set(0, 0, 9.4);
+    g.playerY = 0;
+    g.hp = 100;
+    g.objectiveMarker = null;
+  });
+  await click('[data-quality="balanced"]');
+  await frames(2);
+  await sleep(300);
+  await click('#btn-settings');
+  await frames(1);
+  const open = await page.evaluate(() => ({
+    open: window.__halcyon.settingsOpen,
+    panel: !document.getElementById('settings-panel').classList.contains('hidden'),
+    saved: localStorage.getItem('halcyon-settings-v1'),
+    inkOut: document.getElementById('set-ink-out').textContent,
+    shadowOn: document.getElementById('set-shadows').textContent,
+    dynOn: document.getElementById('set-dyn').textContent,
+  }));
+  ok('settings: SETTINGS button opens the panel with AUTO values, nothing saved yet', open.open === true && open.panel === true && open.saved === null && open.inkOut === 'AUTO (45%)' && open.shadowOn === 'ON' && open.dynOn === 'ON', open);
+
+  const setRange = (id, v) =>
+    page.evaluate(([i, val]) => {
+      const el = document.getElementById(i);
+      el.value = String(val);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    }, [id, v]);
+  const setSelect = (id, v) =>
+    page.evaluate(([i, val]) => {
+      const el = document.getElementById(i);
+      el.value = String(val);
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    }, [id, v]);
+  const knob = (id) => page.evaluate((i) => document.getElementById(i).click(), id);
+  const custom = () =>
+    page.evaluate(() => {
+      const g = window.__halcyon;
+      return {
+        c: JSON.parse(JSON.stringify(g.custom)),
+        saved: JSON.parse(localStorage.getItem('halcyon-settings-v1') || 'null'),
+        q: g.quality,
+        pr: +g.pr.toFixed(3),
+        canvasW: g.renderer.domElement.width,
+        suitSize: g.suitLight.shadow.mapSize.x,
+        heroSize: g.world.heroSpot.shadow.mapSize.x,
+        heroShadow: g.world.heroSpot.castShadow,
+        suitShadow: g.suitLight.castShadow,
+        shadowEnabled: g.renderer.shadowMap.enabled,
+        ink: g.grade.uniforms.uInk.value,
+        grain: g.grade.uniforms.uGrain.value,
+        bloom: +g.bloom.strength.toFixed(3),
+        fov: +g.camera.fov.toFixed(1),
+        adaptive: g.adaptive,
+      };
+    });
+
+  await setSelect('set-shadow-size', 4096);
+  await frames(2);
+  let cs = await custom();
+  ok('settings: shadow detail 4096 sets both shadow maps and saves', cs.suitSize === 4096 && cs.heroSize === 4096 && cs.c.shadowSize === 4096 && cs.saved.shadowSize === 4096 && cs.heroShadow === true, cs);
+
+  await setRange('set-ink', 0);
+  await frames(2);
+  cs = await custom();
+  ok('settings: ink slider 0 turns the ink pass off and saves', cs.ink === 0 && cs.c.ink === 0 && cs.saved.ink === 0 && (await page.evaluate(() => document.getElementById('set-ink-out').textContent)) === '0%', { ink: cs.ink, saved: cs.saved.ink });
+  await setRange('set-ink', 100);
+  await frames(1);
+  cs = await custom();
+  ok('settings: ink slider 100 gives full-strength ink lines', Math.abs(cs.ink - 1) < 1e-6, { ink: cs.ink });
+
+  await setRange('set-bloom', 150);
+  await frames(1);
+  await setRange('set-scale', 150);
+  await frames(2);
+  cs = await custom();
+  ok('settings: bloom 150% and render scale 150% raise bloom and canvas size', Math.abs(cs.bloom - 0.75) < 0.01 && cs.c.bloom === 1.5 && Math.abs(cs.pr - 1.5) < 0.02 && Math.abs(cs.canvasW - 1920) <= 3 && cs.c.renderScale === 1.5, { bloom: cs.bloom, pr: cs.pr, w: cs.canvasW });
+
+  await setRange('set-grain', 0);
+  await setRange('set-fov', 90);
+  await frames(4);
+  cs = await custom();
+  ok('settings: grain 0 removes grain, field of view 90 is saved and moves the camera FOV', cs.grain === 0 && cs.c.grain === 0 && cs.c.fov === 90 && cs.fov > 80, { grain: cs.grain, fov: cs.fov });
+
+  await knob('set-shadows');
+  await frames(2);
+  cs = await custom();
+  ok('settings: CAST SHADOWS off disables both shadow maps and saves', cs.shadowEnabled === false && cs.suitShadow === false && cs.heroShadow === false && cs.c.shadow === false && cs.saved.shadow === false && (await page.evaluate(() => document.getElementById('set-shadows').textContent)) === 'OFF', { enabled: cs.shadowEnabled, hero: cs.heroShadow });
+  await knob('set-shadows');
+  await frames(2);
+  cs = await custom();
+  ok('settings: CAST SHADOWS on restores shadows at the chosen 4096 size', cs.shadowEnabled === true && cs.suitShadow === true && cs.heroShadow === true && cs.heroSize === 4096, { hero: cs.heroSize, enabled: cs.shadowEnabled });
+
+  await knob('set-dyn');
+  await frames(1);
+  cs = await custom();
+  ok('settings: dynamic resolution toggle turns g.adaptive off and saves', cs.adaptive === false && cs.c.adaptive === false && cs.saved.adaptive === false, { adaptive: cs.adaptive });
+
+  await page.reload({ waitUntil: 'load', timeout: 60000 });
+  await page.waitForFunction(() => !!window.__halcyon && window.__halcyon.mode === 'title', null, { timeout: 90000 });
+  await frames(2);
+  await sleep(400);
+  const afterReload = await page.evaluate(() => {
+    const g = window.__halcyon;
+    return { c: JSON.parse(JSON.stringify(g.custom)), q: g.quality, saved: JSON.parse(localStorage.getItem('halcyon-settings-v1') || 'null') };
+  });
+  ok('settings: overrides survive a reload (FOV 90, 4096 shadows, 150% scale, grain 0, adaptive off)', afterReload.c.fov === 90 && afterReload.c.shadowSize === 4096 && afterReload.c.renderScale === 1.5 && afterReload.c.grain === 0 && afterReload.c.adaptive === false && afterReload.saved.fov === 90, afterReload.c);
+  await click('#btn-settings');
+  await frames(1);
+  await knob('btn-settings-reset');
+  await frames(2);
+  cs = await custom();
+  const resetOut = await page.evaluate(() => ({
+    ink: document.getElementById('set-ink-out').textContent,
+    size: document.getElementById('set-shadow-size').value,
+    shadow: document.getElementById('set-shadows').textContent,
+    dyn: document.getElementById('set-dyn').textContent,
+    fov: document.getElementById('set-fov-out').textContent,
+  }));
+  ok(
+    'settings: RESET restores tier defaults and the panel shows them',
+    cs.c.fov === 74 && cs.c.shadowSize === 0 && cs.c.renderScale === 1 && cs.c.bloom === 1 && cs.c.grain === 1 && cs.c.ink === null && cs.c.adaptive === true && cs.c.shadow === true && Math.abs(cs.ink - 0.45) < 1e-6 && resetOut.ink === 'AUTO (45%)' && resetOut.size === '0' && resetOut.shadow === 'ON' && resetOut.dyn === 'ON' && resetOut.fov === '74°',
+    { c: cs.c, resetOut },
+  );
+  await page.keyboard.press('Escape');
+  await frames(1);
+  const closed = await page.evaluate(() => ({ open: window.__halcyon.settingsOpen, hidden: document.getElementById('settings-panel').classList.contains('hidden'), mode: window.__halcyon.mode }));
+  ok('settings: Escape closes the panel and stays on the title screen', closed.open === false && closed.hidden === true && closed.mode === 'title', closed);
+  await page.evaluate(() => localStorage.removeItem('halcyon-settings-v1'));
+
   // ---------------------------------------------------------------- persistence
   await click('[data-quality="cinematic"]');
   await frames(2);

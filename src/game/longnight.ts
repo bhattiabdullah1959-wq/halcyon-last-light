@@ -5,7 +5,7 @@
 // ============================================================================
 
 export const LN_SAVE_KEY = 'halcyon-long-night-v1';
-export const ECHO_MAX = 10;
+export const ECHO_MAX = 20;
 
 export const ECHO_NAMES = [
   'FIRST LIGHT',
@@ -18,13 +18,35 @@ export const ECHO_NAMES = [
   'PALE CHOIR',
   'BLACK SUN',
   'THE LONG NIGHT',
+  'THE DROWNED CHOIR',
+  'GLASS CATHEDRAL',
+  'HOLLOW SUN',
+  'THE SILENT FLOOR',
+  'THE SLEEPLESS',
+  'WINTER OF VOICES',
+  'THE LAST DOOR',
+  'NINE HUNDRED EYES',
+  'THE UNMOURNED',
+  'LAST LIGHT',
 ];
 
-export const ECHO_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
+export const ECHO_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV', 'XVI', 'XVII', 'XVIII', 'XIX', 'XX'];
 
+/** Echoes above ECHO_MAX are Endless Night depths: ∞1, ∞2, ... */
 export function romanEcho(n: number): string {
-  const i = Math.max(1, Math.min(ECHO_MAX, Math.round(n))) - 1;
-  return ECHO_ROMAN[i];
+  const e = Math.max(1, Math.round(n));
+  if (e <= ECHO_MAX) return ECHO_ROMAN[e - 1];
+  return `∞${e - ECHO_MAX}`;
+}
+
+export function echoName(n: number): string {
+  const e = Math.max(1, Math.round(n));
+  if (e <= ECHO_MAX) return ECHO_NAMES[e - 1];
+  return `ENDLESS ${romanEcho(e)}`;
+}
+
+export function isEndlessEcho(echo: number): boolean {
+  return echo > ECHO_MAX;
 }
 
 export interface EchoScaling {
@@ -35,15 +57,38 @@ export interface EchoScaling {
   waves: number;
 }
 
+/** Scaling for any Echo. Named Echoes stop at ECHO_MAX; Endless depths keep growing. */
 export function echoScaling(echo: number): EchoScaling {
-  const e = Math.max(1, Math.min(ECHO_MAX, Math.round(echo)));
+  const e = Math.max(1, Math.round(echo));
   return {
     hp: 1 + 0.22 * (e - 1),
     dmg: 1 + 0.12 * (e - 1),
     cores: 1 + 0.3 * (e - 1),
-    extra: Math.floor((e - 1) / 2),
-    waves: e >= 5 ? 3 : 2,
+    extra: Math.min(8, Math.floor((e - 1) / 2)),
+    waves: e >= 15 ? 4 : e >= 5 ? 3 : 2,
   };
+}
+
+/** The Endless Night opens after the last named Echo (XX) is cleared. */
+export function endlessUnlocked(meta: MetaState): boolean {
+  return meta.bestEcho >= ECHO_MAX;
+}
+
+/** Next Endless depth to attempt (echo number, always above ECHO_MAX). */
+export function endlessNext(meta: MetaState): number {
+  return ECHO_MAX + 1 + meta.endlessBest;
+}
+
+export function isEchoUnlocked(meta: MetaState, echo: number): boolean {
+  if (echo <= ECHO_MAX) return echo <= meta.unlockedEcho;
+  return endlessUnlocked(meta) && echo <= endlessNext(meta);
+}
+
+/** Keep a selected Echo inside the range the relay allows right now. */
+export function clampRelayEcho(meta: MetaState, echo: number): number {
+  const e = Math.max(1, Math.round(echo) || 1);
+  if (isEndlessEcho(e)) return Math.min(endlessNext(meta), Math.max(ECHO_MAX + 1, e));
+  return Math.min(meta.unlockedEcho, e);
 }
 
 // ---------------------------------------------------------------------------- upgrades
@@ -65,6 +110,10 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'magnet', name: 'CORE MAGNET', desc: '+8% cores earned.', max: 5, costs: [60, 110, 170, 260, 380] },
   { id: 'repair', name: 'FIELD REPAIRS', desc: 'Heal +12 vitals after each sector.', max: 4, costs: [55, 100, 170, 260] },
   { id: 'instinct', name: 'FERAL INSTINCT', desc: '+8% weak-point damage.', max: 4, costs: [70, 130, 210, 320] },
+  { id: 'armor', name: 'HARDENED SHELL', desc: '−3% damage taken.', max: 4, costs: [70, 130, 210, 320] },
+  { id: 'crit', name: 'LUCKY ROUND', desc: '+4% critical hit chance (×1.5 damage).', max: 4, costs: [80, 140, 220, 340] },
+  { id: 'siphon', name: 'VITAL SIPHON', desc: '+1 vitals per kill.', max: 4, costs: [65, 115, 185, 280] },
+  { id: 'regen', name: 'AUTO REPAIR', desc: '+0.25 vitals per second.', max: 4, costs: [75, 125, 195, 300] },
 ];
 
 export function upgradeLevel(meta: MetaState, id: string): number {
@@ -108,6 +157,9 @@ export const CONDITIONS: ConditionDef[] = [
   { id: 'glass', name: 'GLASS PAID', desc: 'You deal 25% more damage and take 25% more damage.', cores: 0.15 },
   { id: 'hunt', name: 'HUNTED', desc: 'Wardens appear in every sector, including the first.', cores: 0.2 },
   { id: 'blood', name: 'NO MERCY', desc: 'Hostiles never drop health pickups.', cores: 0.2 },
+  { id: 'titan', name: 'HEAVY WARDENS', desc: 'Wardens and the Cantor have 40% more health.', cores: 0.25 },
+  { id: 'dark', name: 'THICK DARK', desc: 'Your suit light reaches 45% less far.', cores: 0.25 },
+  { id: 'blitz', name: 'RAPID ONSLAUGHT', desc: 'Hostiles move 40% faster and have 10% less health.', cores: 0.2 },
 ];
 
 export function conditionDef(id: string): ConditionDef | undefined {
@@ -146,6 +198,9 @@ export const BOONS: BoonDef[] = [
   { id: 'core', name: 'PROSPECTOR', desc: '+20% cores from this descent. Stacks.' },
   { id: 'leech', name: 'CARNAGE', desc: 'Restore 3 vitals per kill. Stacks.' },
   { id: 'guard', name: 'WARD', desc: 'Take 12% less damage. Stacks.' },
+  { id: 'crit', name: 'STEADY AIM', desc: '+8% critical hit chance. Stacks.' },
+  { id: 'regen', name: 'SECOND WIND', desc: 'Regenerate 0.5 vitals per second. Stacks.' },
+  { id: 'slayer', name: 'GIANT KILLER', desc: '+20% damage to Wardens and the Cantor. Stacks.' },
 ];
 
 export function boonDef(id: string): BoonDef | undefined {
@@ -181,6 +236,14 @@ export interface LnMods {
   wardenEverySector: boolean;
   noHealthDrops: boolean;
   condCoresMul: number;
+  /** Bonus crit chance (0..1); a crit deals x1.5 damage. */
+  critChance: number;
+  /** Vitals restored per second. */
+  regen: number;
+  /** Extra damage against Wardens and the Cantor. */
+  heavyMul: number;
+  /** Suit light reach is reduced. */
+  dark: boolean;
 }
 
 export function neutralRunMods(): LnMods {
@@ -202,6 +265,10 @@ export function neutralRunMods(): LnMods {
     wardenEverySector: false,
     noHealthDrops: false,
     condCoresMul: 1,
+    critChance: 0,
+    regen: 0,
+    heavyMul: 1,
+    dark: false,
   };
 }
 
@@ -218,6 +285,10 @@ export function computeRunMods(meta: MetaState, boons: string[], echo: number, c
   m.coresMul *= 1 + 0.08 * lv('magnet');
   m.repair += 12 * lv('repair');
   m.weakMul *= 1 + 0.08 * lv('instinct');
+  m.dmgTakenMul *= Math.max(0.6, 1 - 0.03 * lv('armor'));
+  m.critChance += 0.04 * lv('crit');
+  m.leech += 1 * lv('siphon');
+  m.regen += 0.25 * lv('regen');
 
   // Boons (this descent only)
   const count = (id: string): number => {
@@ -235,6 +306,9 @@ export function computeRunMods(meta: MetaState, boons: string[], echo: number, c
   m.coresMul *= 1 + 0.2 * count('core');
   m.leech += 3 * count('leech');
   m.dmgTakenMul *= Math.max(0.35, 1 - 0.12 * count('guard'));
+  m.critChance += 0.08 * count('crit');
+  m.regen += 0.5 * count('regen');
+  m.heavyMul *= 1 + 0.2 * count('slayer');
 
   // Echo scaling
   const sc = echoScaling(echo);
@@ -255,8 +329,15 @@ export function computeRunMods(meta: MetaState, boons: string[], echo: number, c
       m.dmgTakenMul *= 1.25;
     } else if (id === 'hunt') m.wardenEverySector = true;
     else if (id === 'blood') m.noHealthDrops = true;
+    else if (id === 'titan') m.heavyMul *= 1.4;
+    else if (id === 'dark') m.dark = true;
+    else if (id === 'blitz') {
+      m.enemySpeedMul *= 1.4;
+      m.enemyHpMul *= 0.9;
+    }
   }
 
+  m.critChance = Math.min(0.75, m.critChance);
   m.coresMul *= m.condCoresMul;
   return m;
 }
@@ -322,6 +403,9 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'first_win', name: 'FIRST LIGHT', desc: 'Clear one descent.', cores: 50, test: (m) => m.wins >= 1 },
   { id: 'echo_5', name: 'DEEPER', desc: 'Clear Echo V (LITANY).', cores: 150, test: (m) => m.bestEcho >= 5 },
   { id: 'echo_10', name: 'THE LONG NIGHT', desc: 'Clear Echo X (THE LONG NIGHT).', cores: 500, test: (m) => m.bestEcho >= 10 },
+  { id: 'echo_15', name: 'DEEPER STILL', desc: 'Clear Echo XV (THE SLEEPLESS).', cores: 350, test: (m) => m.bestEcho >= 15 },
+  { id: 'echo_20', name: 'LAST LIGHT', desc: 'Clear Echo XX (LAST LIGHT).', cores: 900, test: (m) => m.bestEcho >= 20 },
+  { id: 'endless', name: 'NIGHT WITHOUT END', desc: 'Clear one Endless Night depth.', cores: 500, test: (m) => m.endlessBest >= 1 },
   { id: 'wins_10', name: 'TEN DESCENTS', desc: 'Clear 10 descents.', cores: 150, test: (m) => m.wins >= 10 },
   { id: 'wins_25', name: 'QUARTER CENTURY', desc: 'Clear 25 descents.', cores: 250, test: (m) => m.wins >= 25 },
   { id: 'wins_50', name: 'FIFTY DESCENTS', desc: 'Clear 50 descents.', cores: 400, test: (m) => m.wins >= 50 },
@@ -331,6 +415,9 @@ export const ACHIEVEMENTS: AchievementDef[] = [
   { id: 'kills_10000', name: 'TEN THOUSAND VOICES', desc: 'Kill 10,000 hostiles.', cores: 600, test: (m) => m.totalKills >= 10000 },
   { id: 'boss_25', name: "CANTOR'S BANE", desc: 'Defeat the Cantor 25 times.', cores: 300, test: (m) => m.bossKills >= 25 },
   { id: 'boss_100', name: 'SILENCE, REPEATED', desc: 'Defeat the Cantor 100 times.', cores: 700, test: (m) => m.bossKills >= 100 },
+  { id: 'wins_250', name: 'THE UNENDING', desc: 'Clear 250 descents.', cores: 1200, test: (m) => m.wins >= 250 },
+  { id: 'kills_25000', name: 'LEGION', desc: 'Kill 25,000 hostiles.', cores: 1000, test: (m) => m.totalKills >= 25000 },
+  { id: 'boss_250', name: 'ENDLESS SILENCE', desc: 'Defeat the Cantor 250 times.', cores: 900, test: (m) => m.bossKills >= 250 },
   { id: 'relay_master', name: 'RELAY MASTER', desc: 'Buy every relay upgrade.', cores: 500, test: (m) => UPGRADES.every((u) => upgradeLevel(m, u.id) >= u.max) },
 ];
 
@@ -362,6 +449,8 @@ export interface MetaState {
   totalKills: number;
   bossKills: number;
   bestEcho: number;
+  /** Deepest Endless Night depth cleared (echo = ECHO_MAX + endlessBest). */
+  endlessBest: number;
   bestCores: number;
   fastestWin: number;
   playtime: number;
@@ -383,6 +472,7 @@ export function defaultMeta(): MetaState {
     totalKills: 0,
     bossKills: 0,
     bestEcho: 0,
+    endlessBest: 0,
     bestCores: 0,
     fastestWin: 0,
     playtime: 0,
@@ -412,6 +502,7 @@ export function sanitizeMeta(raw: unknown): MetaState {
   base.totalKills = Math.floor(num(r.totalKills));
   base.bossKills = Math.floor(num(r.bossKills));
   base.bestEcho = Math.max(0, Math.min(ECHO_MAX, Math.floor(num(r.bestEcho))));
+  base.endlessBest = Math.min(1000, Math.floor(num(r.endlessBest)));
   base.bestCores = Math.floor(num(r.bestCores));
   base.fastestWin = num(r.fastestWin);
   base.playtime = num(r.playtime);

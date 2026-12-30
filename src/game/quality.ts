@@ -196,6 +196,80 @@ export function detectQuality(renderer: { getContext(): WebGLRenderingContext | 
   return 'balanced';
 }
 
+// ---------------------------------------------------------------------------- custom settings
+
+/** Per-player overrides on top of the quality tier. Saved on the device. */
+export interface CustomSettings {
+  /** Cast shadows on or off (still limited by the tier). */
+  shadow: boolean;
+  /** Shadow map size in pixels, or 0 to use the tier's size. */
+  shadowSize: number;
+  /** Ink line strength 0..1, or null to use the tier's strength. */
+  ink: number | null;
+  /** Bloom multiplier on top of the tier (0..1.6). */
+  bloom: number;
+  /** Render resolution multiplier (0.5..1.5). */
+  renderScale: number;
+  /** Field of view in degrees (65..100). */
+  fov: number;
+  /** Film grain multiplier on top of the tier (0..1.5). */
+  grain: number;
+  /** Let the game lower the render scale when frames run slow. */
+  adaptive: boolean;
+  /** Mouse look speed multiplier (0.4..2). */
+  sensitivity: number;
+}
+
+export const SETTINGS_KEY = 'halcyon-settings-v1';
+export const SHADOW_SIZES = [512, 1024, 2048, 4096];
+
+export function defaultSettings(): CustomSettings {
+  return { shadow: true, shadowSize: 0, ink: null, bloom: 1, renderScale: 1, fov: 74, grain: 1, adaptive: true, sensitivity: 1 };
+}
+
+function clampNum(v: unknown, lo: number, hi: number, fallback: number): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  return Math.max(lo, Math.min(hi, n));
+}
+
+/** Merge a raw saved object into full, valid settings. Never throws. */
+export function sanitizeSettings(raw: unknown): CustomSettings {
+  const s = defaultSettings();
+  if (!raw || typeof raw !== 'object') return s;
+  const r = raw as Record<string, unknown>;
+  if (typeof r.shadow === 'boolean') s.shadow = r.shadow;
+  if (typeof r.shadowSize === 'number' && (r.shadowSize === 0 || SHADOW_SIZES.includes(r.shadowSize))) s.shadowSize = r.shadowSize;
+  if (r.ink === null) s.ink = null;
+  else if (typeof r.ink === 'number') s.ink = clampNum(r.ink, 0, 1, 0.9);
+  s.bloom = clampNum(r.bloom, 0, 1.6, 1);
+  s.renderScale = clampNum(r.renderScale, 0.5, 1.5, 1);
+  s.fov = Math.round(clampNum(r.fov, 65, 100, 74));
+  s.grain = clampNum(r.grain, 0, 1.5, 1);
+  if (typeof r.adaptive === 'boolean') s.adaptive = r.adaptive;
+  s.sensitivity = clampNum(r.sensitivity, 0.4, 2, 1);
+  return s;
+}
+
+export function loadSettings(): CustomSettings {
+  try {
+    if (typeof localStorage === 'undefined') return defaultSettings();
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return defaultSettings();
+    return sanitizeSettings(JSON.parse(raw));
+  } catch {
+    return defaultSettings();
+  }
+}
+
+export function saveSettings(s: CustomSettings): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+  } catch {
+    /* storage is optional */
+  }
+}
+
 /** Short description for the title footer and tests. */
 export function qualitySummary(q: Quality): string {
   const p = QUALITY_PROFILES[q];

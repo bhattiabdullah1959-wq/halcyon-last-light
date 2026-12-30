@@ -30,6 +30,11 @@ import {
   computeRunReward,
   echoScaling,
   romanEcho,
+  echoName,
+  clampRelayEcho,
+  isEndlessEcho,
+  endlessUnlocked,
+  isEchoUnlocked,
   conditionDef,
   conditionName,
   boonDef,
@@ -43,10 +48,15 @@ import {
 } from './longnight';
 import {
   QUALITY_PROFILES,
+  SHADOW_SIZES,
+  defaultSettings,
   detectQuality,
   isQuality,
   loadQuality,
+  loadSettings,
   saveQuality,
+  saveSettings,
+  type CustomSettings,
   type Quality as QualityLevel,
   type QualityProfile,
 } from './quality';
@@ -335,6 +345,9 @@ export class Game {
   private autoDegraded = false;
   private slotChips: { id: WeaponId; el: HTMLElement; state: HTMLElement; key: HTMLElement }[] = [];
   private qualityBtns: HTMLButtonElement[] = [];
+  private custom: CustomSettings = loadSettings();
+  private settingsOpen = false;
+  private regenAcc = 0;
 
   mode: Mode = 'title';
   stage: Stage = 'relay';
@@ -485,10 +498,12 @@ export class Game {
 
     this.buildSlotChips();
     this.bindUI();
+    this.bindSettings();
     this.bindInput();
     // Saved choice wins; otherwise detect the hardware (software rendering starts on LOW).
     const saved = loadQuality();
     this.setQuality(saved ?? detectQuality(this.renderer), false);
+    this.adaptive = this.custom.adaptive;
     this.onResize();
     window.addEventListener('resize', () => this.onResize());
 
@@ -657,7 +672,7 @@ export class Game {
     this.ui.relayEchoes.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-echo]');
       if (!btn || btn.disabled) return;
-      this.relayEcho = Number(btn.dataset.echo);
+      this.relayEcho = this.clampEcho(Number(btn.dataset.echo));
       this.relayConditions = rollConditions(2);
       this.audio.ui();
       this.renderRelay();
@@ -689,6 +704,121 @@ export class Game {
         }
       });
     }
+  }
+
+  // ------------------------------------------------------------------ settings panel
+
+  private bindSettings(): void {
+    const el = <T extends HTMLElement = HTMLElement>(id: string): T | null => document.getElementById(id) as T | null;
+    const on = (id: string, ev: 'click' | 'input' | 'change', fn: () => void): void => {
+      const node = el(id);
+      node?.addEventListener(ev, () => {
+        fn();
+        this.syncSettingsUI();
+      });
+    };
+    on('btn-settings', 'click', () => this.openSettings());
+    on('btn-pause-settings', 'click', () => this.openSettings());
+    on('btn-settings-close', 'click', () => this.closeSettings());
+    on('set-shadows', 'click', () => {
+      this.custom.shadow = !this.custom.shadow;
+      this.applySettings();
+    });
+    on('set-dyn', 'click', () => {
+      this.custom.adaptive = !this.custom.adaptive;
+      if (this.custom.adaptive) this.dynScale = 1;
+      this.applySettings();
+    });
+    on('set-shadow-size', 'change', () => {
+      const v = Number((el<HTMLSelectElement>('set-shadow-size') as HTMLSelectElement | null)?.value ?? 0);
+      this.custom.shadowSize = SHADOW_SIZES.includes(v) ? v : 0;
+      this.applySettings();
+    });
+    on('set-ink', 'input', () => {
+      const v = Number((el<HTMLInputElement>('set-ink') as HTMLInputElement | null)?.value ?? 0);
+      this.custom.ink = Math.max(0, Math.min(1, v / 100));
+      this.applySettings();
+    });
+    on('set-bloom', 'input', () => {
+      const v = Number((el<HTMLInputElement>('set-bloom') as HTMLInputElement | null)?.value ?? 100);
+      this.custom.bloom = Math.max(0, Math.min(1.6, v / 100));
+      this.applySettings();
+    });
+    on('set-scale', 'input', () => {
+      const v = Number((el<HTMLInputElement>('set-scale') as HTMLInputElement | null)?.value ?? 100);
+      this.custom.renderScale = Math.max(0.5, Math.min(1.5, v / 100));
+      this.dynScale = 1;
+      this.applySettings();
+    });
+    on('set-fov', 'input', () => {
+      const v = Number((el<HTMLInputElement>('set-fov') as HTMLInputElement | null)?.value ?? 74);
+      this.custom.fov = Math.max(65, Math.min(100, Math.round(v)));
+      this.applySettings();
+    });
+    on('set-grain', 'input', () => {
+      const v = Number((el<HTMLInputElement>('set-grain') as HTMLInputElement | null)?.value ?? 100);
+      this.custom.grain = Math.max(0, Math.min(1.5, v / 100));
+      this.applySettings();
+    });
+    on('set-sens', 'input', () => {
+      const v = Number((el<HTMLInputElement>('set-sens') as HTMLInputElement | null)?.value ?? 100);
+      this.custom.sensitivity = Math.max(0.4, Math.min(2, v / 100));
+      this.applySettings();
+    });
+    on('btn-settings-reset', 'click', () => {
+      this.custom = defaultSettings();
+      this.dynScale = 1;
+      this.applySettings();
+      this.audio.ui();
+    });
+    this.syncSettingsUI();
+  }
+
+  openSettings(): void {
+    const panel = document.getElementById('settings-panel');
+    if (!panel) return;
+    this.settingsOpen = true;
+    this.syncSettingsUI();
+    panel.classList.remove('hidden');
+    this.audio.ui();
+  }
+
+  closeSettings(): void {
+    if (!this.settingsOpen) return;
+    this.settingsOpen = false;
+    document.getElementById('settings-panel')?.classList.add('hidden');
+    this.audio.ui();
+  }
+
+  private syncSettingsUI(): void {
+    const set = (id: string, prop: 'textContent' | 'value', value: string): void => {
+      const node = document.getElementById(id) as (HTMLElement & { value?: string }) | null;
+      if (node) (node as unknown as Record<string, string>)[prop] = value;
+    };
+    const toggle = (id: string, on: boolean, label: string): void => {
+      const node = document.getElementById(id);
+      if (!node) return;
+      node.textContent = label;
+      node.classList.toggle('active', on);
+    };
+    const c = this.custom;
+    const p = this.profile;
+    toggle('set-shadows', c.shadow, c.shadow ? 'ON' : 'OFF');
+    set('set-shadow-size', 'value', String(c.shadowSize));
+    toggle('set-dyn', c.adaptive, c.adaptive ? 'ON' : 'OFF');
+    const ink = c.ink ?? p.ink;
+    set('set-ink', 'value', String(Math.round(ink * 100)));
+    set('set-ink-out', 'textContent', c.ink === null ? `AUTO (${Math.round(p.ink * 100)}%)` : `${Math.round(ink * 100)}%`);
+    set('set-bloom', 'value', String(Math.round(c.bloom * 100)));
+    set('set-bloom-out', 'textContent', `${Math.round(c.bloom * 100)}%`);
+    set('set-scale', 'value', String(Math.round(c.renderScale * 100)));
+    set('set-scale-out', 'textContent', `${Math.round(c.renderScale * 100)}%`);
+    set('set-fov', 'value', String(c.fov));
+    set('set-fov-out', 'textContent', `${c.fov}°`);
+    set('set-grain', 'value', String(Math.round(c.grain * 100)));
+    set('set-grain-out', 'textContent', `${Math.round(c.grain * 100)}%`);
+    set('set-sens', 'value', String(Math.round(c.sensitivity * 100)));
+    set('set-sens-out', 'textContent', `${Math.round(c.sensitivity * 100)}%`);
   }
 
   private bindInput(): void {
@@ -723,6 +853,13 @@ export class Game {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const code = e.code;
+    if (this.settingsOpen) {
+      if (code === 'Escape') {
+        e.preventDefault();
+        this.closeSettings();
+      }
+      return;
+    }
     if (code === 'Escape') {
       if (this.mode === 'playing') {
         e.preventDefault();
@@ -827,7 +964,7 @@ export class Game {
     if (!locked && !this.dragging) return;
     const mx = clamp(e.movementX || 0, -160, 160);
     const my = clamp(e.movementY || 0, -160, 160);
-    const sens = 0.0021 * (1 - this.adsT * 0.32);
+    const sens = 0.0021 * this.custom.sensitivity * (1 - this.adsT * 0.32);
     this.yaw -= mx * sens;
     this.pitch = clamp(this.pitch - my * sens, -PITCH_MAX, PITCH_MAX);
     this.lookDX += mx;
@@ -872,16 +1009,21 @@ export class Game {
     this.applyPostUniforms();
   }
 
+  /** Effective shadow map size: the player's override, or the tier's size. */
+  private shadowSizeFor(tierSize: number): number {
+    return this.custom.shadowSize || tierSize;
+  }
+
   private applyPostUniforms(): void {
     const p = this.profile;
     const k = this.autoDegraded ? 0.4 : 1;
-    this.bloom.strength = p.bloomStrength * k;
+    this.bloom.strength = p.bloomStrength * this.custom.bloom * k;
     this.bloom.radius = p.bloomRadius;
     this.bloom.threshold = p.bloomThreshold;
     const u = this.grade.uniforms;
-    u.uInk.value = this.autoDegraded ? 0 : p.ink;
+    u.uInk.value = this.autoDegraded ? 0 : this.custom.ink ?? p.ink;
     u.uChroma.value = p.chroma;
-    u.uGrain.value = p.grain;
+    u.uGrain.value = p.grain * this.custom.grain;
     u.uScan.value = p.scanline;
     u.uTexel.value.set(1 / Math.max(1, window.innerWidth * this.pr), 1 / Math.max(1, window.innerHeight * this.pr));
   }
@@ -899,8 +1041,8 @@ export class Game {
     const p = this.profile;
     const d = this.autoDegraded;
     this.world.applyQuality({
-      shadow: p.shadow !== 'off',
-      shadowSize: p.shadowSize,
+      shadow: p.shadow !== 'off' && this.custom.shadow,
+      shadowSize: this.shadowSizeFor(p.shadowSize),
       shadowRadius: p.shadowRadius,
       lights: p.worldLights,
       beams: p.beams && !d,
@@ -918,22 +1060,12 @@ export class Game {
     }
   }
 
-  /** Apply a quality tier: shadows, post FX, world detail, render scale and persistence. */
-  private setQuality(q: Quality, save = true): void {
-    const p = QUALITY_PROFILES[q] ?? QUALITY_PROFILES.balanced;
-    this.quality = p.id;
-    this.profile = p;
-    this.autoDegraded = false;
-    this.dynScale = 1;
-    this.slowStreak = 0;
-    this.fastStreak = 0;
-    this.dynAcc = 0;
-    this.dynFrames = 0;
-    this.dynTimer = 0;
-
+  /** Apply the active tier plus the player's overrides: shadows, post FX, world detail, render scale. */
+  private applyGraphics(): void {
+    const p = this.profile;
     // Shadows. three r188 removed PCFSoftShadowMap: PCFShadowMap with a filter
     // radius (shadow.radius) gives the soft penumbra now.
-    const shadowsOn = p.shadow !== 'off';
+    const shadowsOn = p.shadow !== 'off' && this.custom.shadow;
     let recompile = false;
     if (this.renderer.shadowMap.enabled !== shadowsOn) {
       this.renderer.shadowMap.enabled = shadowsOn;
@@ -945,7 +1077,7 @@ export class Game {
     }
     this.suitLight.castShadow = shadowsOn;
     this.suitLight.shadow.radius = p.shadowRadius;
-    this.setShadowSize(this.suitLight, shadowsOn ? p.suitShadowSize : 512);
+    this.setShadowSize(this.suitLight, shadowsOn ? this.shadowSizeFor(p.suitShadowSize) : 512);
     this.syncWorldQuality();
 
     // Scene response
@@ -958,15 +1090,39 @@ export class Game {
     if (recompile) this.refreshMaterials();
     this.applyPostUniforms();
     this.applyRenderScale();
+  }
+
+  /** Apply a quality tier: shadows, post FX, world detail, render scale and persistence. */
+  private setQuality(q: Quality, save = true): void {
+    const p = QUALITY_PROFILES[q] ?? QUALITY_PROFILES.balanced;
+    this.quality = p.id;
+    this.profile = p;
+    this.autoDegraded = false;
+    this.dynScale = 1;
+    this.slowStreak = 0;
+    this.fastStreak = 0;
+    this.dynAcc = 0;
+    this.dynFrames = 0;
+    this.dynTimer = 0;
+    this.applyGraphics();
     for (const b of this.qualityBtns) b.classList.toggle('active', b.dataset.quality === p.id);
+    this.syncSettingsUI();
     if (save) saveQuality(p.id);
+  }
+
+  /** A setting changed in the settings panel: apply, save and refresh the controls. */
+  private applySettings(): void {
+    this.adaptive = this.custom.adaptive;
+    this.applyGraphics();
+    saveSettings(this.custom);
+    this.syncSettingsUI();
   }
 
   /** Set canvas and composer resolution from tier, base scale and dynamic scale. */
   private applyRenderScale(): void {
     const p = this.profile;
     const dpr = Math.min(window.devicePixelRatio || 1, p.dprMax);
-    const pr = Math.max(0.35, Math.min(2.5, dpr * p.baseScale * this.dynScale));
+    const pr = Math.max(0.35, Math.min(2.5, dpr * p.baseScale * this.custom.renderScale * this.dynScale));
     this.pr = pr;
     this.renderer.setPixelRatio(pr);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
@@ -1054,6 +1210,7 @@ export class Game {
     this.lnGap = 0;
     this.lnPendingClear = false;
     this.lnMods = neutralRunMods();
+    this.applyRunLighting();
     this.maxHp = 100;
     this.mode = 'title';
     this.keys.clear();
@@ -1098,7 +1255,7 @@ export class Game {
     this.rig.models.pistol.group.visible = true;
     this.rig.models.rifle.group.visible = false;
     this.rig.models.shotgun.group.visible = false;
-    this.camera.fov = FOV_BASE;
+    this.camera.fov = this.custom.fov;
     this.camera.updateProjectionMatrix();
     this.updateHUD(true);
     this.requestLock();
@@ -1908,7 +2065,8 @@ export class Game {
       if (!end) end = camPos.clone().addScaledVector(dir, def.range);
       this.effects.tracer(muzzle, end, def.tracer);
       if (enemyObj) {
-        const res = this.damageEnemy(enemyObj, def.damage, end, dir, weak);
+        const crit = this.longNight && Math.random() < this.lnMods.critChance;
+        const res = this.damageEnemy(enemyObj, def.damage, end, dir, weak, crit);
         if (res === 'hit') enemyHit = true;
         else if (res === 'kill') {
           enemyHit = true;
@@ -1941,10 +2099,10 @@ export class Game {
     if (slot.mag <= 0) this.startReload();
   }
 
-  private damageEnemy(e: Enemy, dmg: number, point: THREE.Vector3, dir: THREE.Vector3, weak: boolean): 'none' | 'hit' | 'kill' {
+  private damageEnemy(e: Enemy, dmg: number, point: THREE.Vector3, dir: THREE.Vector3, weak: boolean, crit = false): 'none' | 'hit' | 'kill' {
     if (!e.alive || e.state === 'dying' || e.state === 'dead' || e.spawnT < 0.25) return 'none';
     if (e.kind === 'cantor' && e.state === 'intro') return 'none';
-    const amount = (weak ? dmg * 1.65 * this.weakMul() : dmg) * this.dealtMul();
+    const amount = (weak ? dmg * 1.65 * this.weakMul() : dmg) * this.dealtMul() * (crit ? 1.5 : 1);
     e.hp -= amount;
     e.hitFlash = 1;
     if (e.kind !== 'cantor') {
@@ -1966,6 +2124,10 @@ export class Game {
       dir: this._v1.set(-dir.x * 0.35, 0.3, -dir.z * 0.35),
     });
     if (e.kind === 'cantor' && weak) this.effects.ring(point, 0xffc070, 0.1, 0.85, 0.22, 2.2);
+    if (crit) {
+      this.effects.ring(point, 0xfff0a0, 0.1, 0.95, 0.22, 2.8);
+      this.effects.flash(point, 0xffe0a0, 22, 0.1, 7);
+    }
     if (e.hp <= 0) {
       this.killEnemy(e, point);
       return 'kill';
@@ -2138,8 +2300,8 @@ export class Game {
       id: this.nextEnemyId++,
       kind,
       model,
-      hp: this.lnEnemyStat(kind === 'husk' ? 70 : kind === 'warden' ? 62 : 1350),
-      maxHp: this.lnEnemyStat(kind === 'husk' ? 70 : kind === 'warden' ? 62 : 1350),
+      hp: this.lnEnemyStat(kind === 'husk' ? 70 : kind === 'warden' ? 62 : 1350, kind),
+      maxHp: this.lnEnemyStat(kind === 'husk' ? 70 : kind === 'warden' ? 62 : 1350, kind),
       alive: true,
       state: kind === 'cantor' ? 'intro' : 'chase',
       pos: new THREE.Vector3(x, 0, z),
@@ -2891,7 +3053,9 @@ export class Game {
   }
 
   private updateCamera(dt: number): void {
-    const targetFov = FOV_BASE - (FOV_BASE - ADS_FOV[this.currentWeapon]) * this.adsT;
+    const baseFov = this.custom.fov;
+    const adsFov = ADS_FOV[this.currentWeapon] * (baseFov / FOV_BASE);
+    const targetFov = baseFov - (baseFov - adsFov) * this.adsT;
     this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-dt * 12));
     this.camera.updateProjectionMatrix();
     const rollTarget = -this.strafeInput * 0.012 * (1 - this.adsT * 0.6) - clamp(this.lookDX, -30, 30) * 0.00025;
@@ -3079,8 +3243,22 @@ export class Game {
     return this.longNight ? this.lnMods.weakMul : 1;
   }
 
-  private lnEnemyStat(base: number): number {
-    return this.longNight ? Math.max(1, Math.round(base * this.lnMods.enemyHpMul)) : base;
+  private lnEnemyStat(base: number, kind: EnemyKind = 'husk'): number {
+    if (!this.longNight) return base;
+    const heavy = kind === 'husk' ? 1 : this.lnMods.heavyMul;
+    return Math.max(1, Math.round(base * this.lnMods.enemyHpMul * heavy));
+  }
+
+  /** Selectable Echo range: named Echoes up to the unlocked tier, then Endless depths. */
+  private clampEcho(e: number): number {
+    return clampRelayEcho(this.meta, e);
+  }
+
+  /** The THICK DARK condition shortens the suit light for the whole descent. */
+  private applyRunLighting(): void {
+    const dark = this.longNight && this.lnMods.dark;
+    this.suitLight.distance = dark ? 16.5 : 30;
+    this.suitLight.intensity = dark ? 34 : 46;
   }
 
   private lnRows(parent: HTMLElement, rows: [string, string][], cls: string): void {
@@ -3106,7 +3284,7 @@ export class Game {
     this.keys.clear();
     this.firing = false;
     this.exitLock();
-    this.relayEcho = clamp(Math.round(this.relayEcho) || 1, 1, this.meta.unlockedEcho);
+    this.relayEcho = this.clampEcho(Math.round(this.relayEcho) || 1);
     this.relayConditions = rollConditions(2);
     this.renderRelay();
     this.ui.relay.classList.remove('hidden');
@@ -3127,31 +3305,37 @@ export class Game {
         : `Descent ${m.runs + 1} is ready. The relay remembers ${m.wins} clear${m.wins === 1 ? '' : 's'} and ${m.lifetimeCores} cores earned.`;
 
     ui.relayEchoes.innerHTML = '';
-    for (let e = 1; e <= ECHO_MAX; e++) {
-      const unlocked = e <= m.unlockedEcho;
+    const echoes: number[] = [];
+    for (let e = 1; e <= ECHO_MAX; e++) echoes.push(e);
+    if (endlessUnlocked(m)) echoes.push(ECHO_MAX + 1 + m.endlessBest);
+    for (const e of echoes) {
+      const unlocked = isEchoUnlocked(m, e);
+      const endless = isEndlessEcho(e);
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'echo-btn';
       btn.dataset.echo = String(e);
       btn.disabled = !unlocked;
       btn.classList.toggle('active', e === this.relayEcho);
-      btn.classList.toggle('cleared', e <= m.bestEcho);
+      btn.classList.toggle('cleared', endless ? e - ECHO_MAX <= m.endlessBest : e <= m.bestEcho);
       btn.classList.toggle('locked', !unlocked);
+      btn.classList.toggle('endless', endless);
       const num = document.createElement('span');
       num.className = 'echo-num';
       num.textContent = `ECHO ${romanEcho(e)}`;
       const name = document.createElement('span');
       name.className = 'echo-name';
-      name.textContent = unlocked ? ECHO_NAMES[e - 1] : 'LOCKED';
+      name.textContent = unlocked ? echoName(e) : 'LOCKED';
       btn.append(num, name);
       ui.relayEchoes.append(btn);
     }
 
-    const echo = clamp(this.relayEcho, 1, m.unlockedEcho);
+    const echo = this.clampEcho(this.relayEcho);
     const sc = echoScaling(echo);
     this.lnRows(
       ui.relayEchoDetail,
       [
+        ['ECHO', `${romanEcho(echo)} · ${echoName(echo)}`],
         ['HOSTILE HEALTH', `+${Math.round((sc.hp - 1) * 100)}%`],
         ['HOSTILE DAMAGE', `+${Math.round((sc.dmg - 1) * 100)}%`],
         ['CORE REWARD', `×${sc.cores.toFixed(1)}`],
@@ -3182,6 +3366,7 @@ export class Game {
       ui.relayRecord,
       [
         ['BEST ECHO CLEARED', m.bestEcho > 0 ? `ECHO ${romanEcho(m.bestEcho)}` : '—'],
+        ['ENDLESS DEPTH', m.endlessBest > 0 ? `ECHO ${romanEcho(ECHO_MAX + m.endlessBest)}` : '—'],
         ['BEST CORE HAUL', m.bestCores > 0 ? `${m.bestCores}` : '—'],
         ['FASTEST CLEAR', m.fastestWin > 0 ? formatClock(m.fastestWin) : '—'],
         ['WINS / DESCENTS', `${m.wins} / ${m.runs}`],
@@ -3262,7 +3447,7 @@ export class Game {
 
   private startDescent(): void {
     if (this.mode !== 'relay' && this.mode !== 'runEnd') return;
-    const echo = clamp(Math.round(this.relayEcho) || 1, 1, this.meta.unlockedEcho);
+    const echo = this.clampEcho(Math.round(this.relayEcho) || 1);
     const conditions = this.relayConditions.length === 2 ? [...this.relayConditions] : rollConditions(2);
     this.audio.unlock();
     this.audio.ui();
@@ -3272,6 +3457,8 @@ export class Game {
     this.resetRunState();
     this.ln = { echo, conditions, boons: [], sector: 1, wave: 0, waveTotal: 0, wavesCleared: 0, kills: 0, bossDefeated: false };
     this.lnMods = computeRunMods(this.meta, [], echo, conditions);
+    this.regenAcc = 0;
+    this.applyRunLighting();
     this.lnGap = 0;
     this.lnPendingClear = false;
     this.mode = 'playing';
@@ -3291,7 +3478,7 @@ export class Game {
     this.stage = 'lnCryo';
     this.ln.waveTotal = echoScaling(echo).waves;
     this.lnNextWave();
-    this.showToast(`ECHO ${romanEcho(echo)} // ${ECHO_NAMES[echo - 1]}`, conditions.map(conditionName).join('  ·  '), 3.2);
+    this.showToast(`ECHO ${romanEcho(echo)} // ${echoName(echo)}`, conditions.map(conditionName).join('  ·  '), 3.2);
     this.sayAll(
       [
         { speaker: 'ORISON', text: `Echo ${romanEcho(echo)}. The Long Night opens again. Purge the deck, Warden.` },
@@ -3376,6 +3563,7 @@ export class Game {
     run.boons.push(id);
     const prevMax = this.maxHp;
     this.lnMods = computeRunMods(this.meta, run.boons, run.echo, run.conditions);
+    this.applyRunLighting();
     this.maxHp = 100 + this.lnMods.hpBonus;
     const gain = Math.max(0, this.maxHp - prevMax) + (id === 'hp' ? 20 : 0);
     this.hp = Math.min(this.maxHp, this.hp + gain);
@@ -3644,12 +3832,16 @@ export class Game {
     if (win) {
       meta.wins += 1;
       meta.bossKills += 1;
-      meta.bestEcho = Math.max(meta.bestEcho, run.echo);
-      meta.fastestWin = meta.fastestWin <= 0 ? this.runTime : Math.min(meta.fastestWin, this.runTime);
-      if (run.echo >= prevUnlocked && run.echo < ECHO_MAX) {
-        newEcho = run.echo + 1;
-        meta.unlockedEcho = newEcho;
+      if (isEndlessEcho(run.echo)) {
+        meta.endlessBest = Math.max(meta.endlessBest, run.echo - ECHO_MAX);
+      } else {
+        meta.bestEcho = Math.max(meta.bestEcho, run.echo);
+        if (run.echo >= prevUnlocked && run.echo < ECHO_MAX) {
+          newEcho = run.echo + 1;
+          meta.unlockedEcho = newEcho;
+        }
       }
+      meta.fastestWin = meta.fastestWin <= 0 ? this.runTime : Math.min(meta.fastestWin, this.runTime);
     } else {
       meta.deaths += 1;
     }
@@ -3660,7 +3852,7 @@ export class Game {
     const unlocked = grantAchievements(meta);
     saveMeta(meta);
 
-    this.relayEcho = newEcho > 0 ? newEcho : run.echo;
+    this.relayEcho = this.clampEcho(newEcho > 0 ? newEcho : win && isEndlessEcho(run.echo) ? run.echo + 1 : run.echo);
     this.relayConditions = rollConditions(2);
     this.mode = 'runEnd';
     this.audio.setMood('ending');
@@ -3700,7 +3892,10 @@ export class Game {
     );
     const notes: { text: string; hot: boolean }[] = [];
     if (record) notes.push({ text: `NEW CORE RECORD // ${reward.cores} cores in one descent`, hot: true });
-    if (newEcho > 0) notes.push({ text: `ECHO UNLOCKED // ECHO ${romanEcho(newEcho)} — ${ECHO_NAMES[newEcho - 1]}`, hot: true });
+    if (newEcho > 0) notes.push({ text: `ECHO UNLOCKED // ECHO ${romanEcho(newEcho)} — ${echoName(newEcho)}`, hot: true });
+    if (win && isEndlessEcho(run.echo) && this.meta.endlessBest >= run.echo - ECHO_MAX) {
+      notes.push({ text: `ENDLESS NIGHT // depth ${romanEcho(run.echo)} cleared`, hot: true });
+    }
     for (const a of unlocked) notes.push({ text: `MILESTONE // ${a.name}: ${a.desc} (+${a.cores} cores)`, hot: true });
     if (notes.length === 0) notes.push({ text: 'Spend your cores in the relay. Stronger upgrades open higher Echoes.', hot: false });
     ui.runEndUnlocks.innerHTML = '';
@@ -3716,6 +3911,9 @@ export class Game {
   private updatePlaying(dt: number): void {
     this.runTime += dt;
     this.hurtCooldown = Math.max(0, this.hurtCooldown - dt);
+    if (this.longNight && this.lnMods.regen > 0 && this.hp > 0 && this.hp < this.maxHp) {
+      this.hp = Math.min(this.maxHp, this.hp + this.lnMods.regen * dt);
+    }
     this.updatePlayer(dt);
     this.updateZoneAndStory();
     this.updateWeapon(dt);
